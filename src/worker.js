@@ -73,8 +73,136 @@ function bytesToBase64(buf) {
 
 const gdriveConfigured = (env) => Boolean(env.GDRIVE_SCRIPT_URL && env.GDRIVE_SCRIPT_SECRET);
 
+
+// ---- Web Push (VAPID, no Firebase) via Web Crypto only ----
+const b64urlToBytes = (str) => {
+  const pad = "=".repeat((4 - (String(str).length % 4)) % 4);
+  const bin = atob(String(str).replace(/-/g, "+").replace(/_/g, "/") + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
+const bytesToB64url = (buf) => bytesToBase64(new Uint8Array(buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+async function hmacSha256(keyBytes, dataBytes) {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, dataBytes));
+}
+async function hkdfExpand(prk, info, length) {
+  const out = new Uint8Array(length);
+  let t = new Uint8Array(0), done = 0, counter = 1;
+  while (done < length) {
+    const data = new Uint8Array(t.length + info.length + 1);
+    data.set(t, 0); data.set(info, t.length); data[data.length - 1] = counter++;
+    t = await hmacSha256(prk, data);
+    out.set(t.subarray(0, Math.min(32, length - done)), done);
+    done += 32;
+  }
+  return out;
+}
+
+async function vapidJwt(env, endpoint) {
+  const pub = b64urlToBytes(env.VAPID_PUBLIC_KEY);
+  const jwk = {
+    kty: "EC", crv: "P-256",
+    x: bytesToB64url(pub.subarray(1, 33)),
+    y: bytesToB64url(pub.subarray(33, 65)),
+    d: env.VAPID_PRIVATE_KEY
+  };
+  const key = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const enc = new TextEncoder();
+  const header = bytesToB64url(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const payload = bytesToB64url(enc.encode(JSON.stringify({
+    aud: new URL(endpoint).origin,
+    exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: env.VAPID_SUBJECT || "mailto:admin@musehub.local"
+  })));
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(`${header}.${payload}`));
+  return `${header}.${payload}.${bytesToB64url(sig)}`;
+}
+
+// RFC 8291 aes128gcm payload encryption
+async function encryptPushPayload(sub, payloadText) {
+  const enc = new TextEncoder();
+  const uaPublic = b64urlToBytes(sub.p256dh);
+  const authSecret = b64urlToBytes(sub.auth);
+  const eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const ecdhSecret = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, eph.privateKey, 256));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prkKey = await hmacSha256(authSecret, ecdhSecret);
+  const keyInfo = new Uint8Array([...enc.encode("WebPush: info\0"), ...uaPublic, ...asPublic]);
+  const ikm = await hkdfExpand(prkKey, keyInfo, 32);
+  const prk = await hmacSha256(salt, ikm);
+  const cek = await hkdfExpand(prk, enc.encode("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdfExpand(prk, enc.encode("Content-Encoding: nonce\0"), 12);
+  const plain = new Uint8Array([...enc.encode(payloadText), 2]); // 0x02 final-record delimiter
+  const aesKey = await crypto.subtle.importKey("raw", cek, { name: "AES-GCM" }, false, ["encrypt"]);
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aesKey, plain));
+  const body = new Uint8Array(16 + 4 + 1 + asPublic.length + cipher.length);
+  body.set(salt, 0);
+  new DataView(body.buffer).setUint32(16, 4096);
+  body[20] = asPublic.length;
+  body.set(asPublic, 21);
+  body.set(cipher, 21 + asPublic.length);
+  return body;
+}
+
+async function sendPushToAll(env, payload) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return;
+  let subs = [];
+  try {
+    const { results } = await env.DB.prepare("SELECT * FROM push_subscriptions").all();
+    subs = results || [];
+  } catch { return; }
+  for (const sub of subs) {
+    try {
+      const body = await encryptPushPayload(sub, JSON.stringify(payload));
+      const jwt = await vapidJwt(env, sub.endpoint);
+      const res = await fetch(sub.endpoint, {
+        method: "POST",
+        headers: {
+          "Authorization": `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`,
+          "Content-Encoding": "aes128gcm",
+          "Content-Type": "application/octet-stream",
+          "TTL": "86400",
+          "Urgency": "normal"
+        },
+        body
+      });
+      if (res.status === 404 || res.status === 410) {
+        await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(sub.endpoint).run().catch(() => {});
+      }
+    } catch { /* one bad subscription must not break the rest */ }
+  }
+}
+
+async function notifyTaskEvent(env, task, kind, summary) {
+  try {
+    const group = await env.DB.prepare("SELECT name FROM groups WHERE id = ?").bind(task.group_id).first();
+    const icon = kind === "done" ? "✅" : kind === "failed" ? "❌" : "⏰";
+    await sendPushToAll(env, {
+      title: `${icon} ${group?.name || "Muse Squad Hub"}`,
+      body: summary || task.title || "",
+      url: `/?group=${task.group_id}`,
+      group_id: task.group_id
+    });
+  } catch { /* push is best-effort */ }
+}
+const pushLater = (ctx, promise) => { if (ctx?.waitUntil) ctx.waitUntil(promise.catch(() => {})); else promise.catch(() => {}); };
+
+// ---- Pinned group memory ----
+async function groupMemoryPrefix(env, groupId) {
+  try {
+    const g = await env.DB.prepare("SELECT pinned_memory FROM groups WHERE id = ?").bind(groupId).first();
+    const mem = (g?.pinned_memory || "").trim();
+    return mem ? `[GROUP MEMORY]\n${mem}\n\n` : "";
+  } catch { return ""; }
+}
+
 // Auto-retry / failover: reclaim expired in_progress leases.
-async function reclaimExpiredLeases(env, filter = {}) {
+async function reclaimExpiredLeases(env, filter = {}, ctx = null) {
   const now = nowIso();
   let q = "SELECT * FROM tasks WHERE status = 'in_progress' AND lease_until != '' AND lease_until < ?";
   const binds = [now];
@@ -86,13 +214,17 @@ async function reclaimExpiredLeases(env, filter = {}) {
     if (retry < max) {
       const upd = await env.DB.prepare("UPDATE tasks SET status='pending', lease_until='', retry_count=retry_count+1, updated_at=? WHERE id=? AND status='in_progress' AND lease_until < ?")
         .bind(now, t.id, now).run();
-      if (upd.meta.changes && t.assigned_type !== "gemini") await wakeAgent(env, t.assigned_to, t.id, t.title || "Retry task");
+      if (upd.meta.changes) {
+        if (t.assigned_type !== "gemini") await wakeAgent(env, t.assigned_to, t.id, t.title || "Retry task");
+        pushLater(ctx, notifyTaskEvent(env, t, "lease", `انتهت مهلة المهمة «${t.title}» واتعادت للطابور (محاولة ${retry + 1}/${max})`));
+      }
     } else {
       const upd = await env.DB.prepare("UPDATE tasks SET status='failed', lease_until='', updated_at=? WHERE id=? AND status='in_progress' AND lease_until < ?")
         .bind(now, t.id, now).run();
       if (upd.meta.changes) {
         await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, task_id, created_at) VALUES (?,?,?,?,?,?,?,?)")
           .bind(uid("msg"), t.group_id, "system", "تنبيه تعطل", `⚠️ المهمة «${t.title}» تعطلت بعد ${max} محاولات إعادة ولم تكتمل. [REASSIGN:${t.id}]`, "[]", t.id, now).run();
+        pushLater(ctx, notifyTaskEvent(env, t, "failed", `المهمة «${t.title}» فشلت بعد ${max} محاولات إعادة`));
       }
     }
   }
@@ -101,12 +233,17 @@ async function reclaimExpiredLeases(env, filter = {}) {
 async function runGeminiTask(env, ctx, groupId, taskId, text, capability) {
   ctx.waitUntil((async () => {
     try {
-      const out = await callGeminiWithRotation(env, capability, [{ role: "user", parts: [{ text: text || "" }] }]);
+      const memPrefix = await groupMemoryPrefix(env, groupId);
+      const out = await callGeminiWithRotation(env, capability, [{ role: "user", parts: [{ text: memPrefix + (text || "") }] }]);
       await env.DB.prepare("UPDATE tasks SET status='done', result_md=?, updated_at=? WHERE id=?").bind(out.text, nowIso(), taskId).run();
       await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, task_id, created_at) VALUES (?,?,?,?,?,?,?)")
         .bind(uid("msg"), groupId, "gemini", `Gemini (${out.keyLabel})`, out.text, taskId, nowIso()).run();
+      const doneTask = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(taskId).first();
+      if (doneTask) await notifyTaskEvent(env, doneTask, "done", `اكتملت مهمة Gemini: ${doneTask.title}`);
     } catch (e) {
       await env.DB.prepare("UPDATE tasks SET status='failed', result_md=?, updated_at=? WHERE id=?").bind(String(e.message), nowIso(), taskId).run();
+      const failTask = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(taskId).first();
+      if (failTask) await notifyTaskEvent(env, failTask, "failed", `فشلت مهمة Gemini: ${failTask.title}`);
     }
   })());
 }
@@ -185,7 +322,7 @@ export default {
       const now = nowIso();
       await env.DB.prepare("UPDATE agent_accounts SET last_seen = ? WHERE id = ?").bind(now, accountId).run();
       // Reclaim expired leases with auto-retry / failover
-      await reclaimExpiredLeases(env, { accountId });
+      await reclaimExpiredLeases(env, { accountId }, ctx);
 
       const task = await env.DB.prepare("SELECT * FROM tasks WHERE assigned_to = ? AND status = 'pending' ORDER BY priority ASC, created_at ASC LIMIT 1")
         .bind(accountId).first();
@@ -196,12 +333,13 @@ export default {
         .bind(leaseUntil, now, task.id).run();
       if (!upd.meta.changes) return json({ task: null });
 
+      const memPrefix = await groupMemoryPrefix(env, task.group_id);
       return json({
         task: {
           task_id: task.id,
           group_id: task.group_id,
           title: task.title,
-          instructions: task.input_text,
+          instructions: memPrefix + task.input_text,
           media_urls: JSON.parse(task.media_urls_json || "[]"),
           priority: task.priority ?? 2,
           retry_count: task.retry_count ?? 0,
@@ -251,6 +389,8 @@ export default {
 
       await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, task_id, created_at) VALUES (?,?,?,?,?,?,?,?)")
         .bind(uid("msg"), task.group_id, acc.provider, acc.label, body.result_md || "(تم التنفيذ)", JSON.stringify(body.output_files || []), taskId, now).run();
+
+      pushLater(ctx, notifyTaskEvent(env, task, "done", `اكتملت المهمة: ${task.title}`));
 
       // If this was a sub-task and all siblings are done, wake parent Leader
       if (task.parent_task_id) {
@@ -415,7 +555,7 @@ export default {
     const feedMatch = path.match(/^\/api\/groups\/([a-zA-Z0-9_-]+)\/feed$/);
     if (method === "GET" && feedMatch) {
       const gid = feedMatch[1];
-      await reclaimExpiredLeases(env, { groupId: gid });
+      await reclaimExpiredLeases(env, { groupId: gid }, ctx);
       const { results: messages } = await env.DB.prepare("SELECT * FROM messages WHERE group_id = ? ORDER BY created_at ASC LIMIT 80").bind(gid).all();
       const { results: tasks } = await env.DB.prepare("SELECT * FROM tasks WHERE group_id = ? ORDER BY created_at DESC LIMIT 20").bind(gid).all();
       return json({ messages: messages || [], tasks: tasks || [] });
@@ -433,11 +573,13 @@ export default {
         .bind(uid("msg"), gid, "user", "أنت", b.text || "(مرفق)", JSON.stringify(b.media_urls || []), now).run();
 
       const targets = (b.targets && b.targets.length) ? b.targets : ["LEADER"];
+      const compareBatchId = b.compare ? uid("cmp") : (b.compare_batch_id || "");
+      if (b.compare && targets.length !== 2) return json({ error: "وضع المقارنة محتاج حسابين بالظبط" }, 400);
       for (const t of targets) {
         const [tType, tId] = t === "LEADER" ? [group.leader_type, group.leader_id] : t.split(":");
         const tid = uid("task");
-        await env.DB.prepare("INSERT INTO tasks (id, group_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, priority, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(tid, gid, tId, tType, (b.text || "مهمة جديدة").slice(0, 60), b.text || "", JSON.stringify(b.media_urls || []), "pending", normPriority(b.priority), now, now).run();
+        await env.DB.prepare("INSERT INTO tasks (id, group_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, priority, compare_batch_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(tid, gid, tId, tType, (b.text || "مهمة جديدة").slice(0, 60), b.text || "", JSON.stringify(b.media_urls || []), "pending", normPriority(b.priority), compareBatchId, now, now).run();
 
         if (tType === "gemini") {
           await runGeminiTask(env, ctx, gid, tid, b.text || "", t === "LEADER" ? "leader" : "advisor");
@@ -445,11 +587,11 @@ export default {
           await wakeAgent(env, tId, tid, b.text || "New Task");
         }
       }
-      return json({ ok: true });
+      return json({ ok: true, compare_batch_id: compareBatchId || undefined });
     }
 
     if (method === "GET" && path === "/api/tasks") {
-      await reclaimExpiredLeases(env);
+      await reclaimExpiredLeases(env, {}, ctx);
       const { results } = await env.DB.prepare("SELECT * FROM tasks ORDER BY created_at DESC LIMIT 50").all();
       return json({ tasks: results || [] });
     }
@@ -530,6 +672,103 @@ export default {
       if (tType === "gemini") await runGeminiTask(env, ctx, task.group_id, taskId, task.input_text, "advisor");
       else await wakeAgent(env, tId, taskId, task.title || "Reassigned task");
       return json({ ok: true, assigned_to: tId, assigned_type: tType });
+    }
+
+
+    // Web Push (VAPID) subscription
+    if (method === "GET" && path === "/api/push/public-key") {
+      return json({ public_key: env.VAPID_PUBLIC_KEY || "", enabled: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) });
+    }
+    if (method === "POST" && path === "/api/push/subscribe") {
+      const b = await req.json().catch(() => ({}));
+      const endpoint = b.endpoint || "";
+      const p256dh = b.keys?.p256dh || b.p256dh || "";
+      const auth = b.keys?.auth || b.auth || "";
+      if (!endpoint || !p256dh || !auth) return json({ error: "بيانات اشتراك الإشعارات ناقصة" }, 400);
+      await env.DB.prepare(
+        "INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, created_at) VALUES (?,?,?,?,?) " +
+        "ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth"
+      ).bind(uid("push"), endpoint, p256dh, auth, nowIso()).run();
+      return json({ ok: true });
+    }
+
+    // Pinned group memory
+    const memMatch = path.match(/^\/api\/groups\/([a-zA-Z0-9_-]+)\/memory$/);
+    if (method === "PATCH" && memMatch) {
+      const gid = memMatch[1];
+      const group = await env.DB.prepare("SELECT id FROM groups WHERE id = ?").bind(gid).first();
+      if (!group) return json({ error: "group_not_found" }, 404);
+      const b = await req.json().catch(() => ({}));
+      const mem = String(b.pinned_memory ?? "").slice(0, 8000);
+      await env.DB.prepare("UPDATE groups SET pinned_memory = ? WHERE id = ?").bind(mem, gid).run();
+      return json({ ok: true, pinned_memory: mem });
+    }
+
+    // Kill switch: cancel all pending tasks in a group
+    const clearMatch = path.match(/^\/api\/groups\/([a-zA-Z0-9_-]+)\/clear-queue$/);
+    if (method === "POST" && clearMatch) {
+      const gid = clearMatch[1];
+      const group = await env.DB.prepare("SELECT id FROM groups WHERE id = ?").bind(gid).first();
+      if (!group) return json({ error: "group_not_found" }, 404);
+      const upd = await env.DB.prepare(
+        "UPDATE tasks SET status='failed', result_md='تم الإلغاء يدوياً بواسطة المستخدم', lease_until='', updated_at=? WHERE group_id=? AND status='pending'"
+      ).bind(nowIso(), gid).run();
+      const cancelled = upd.meta.changes || 0;
+      await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, created_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(uid("msg"), gid, "system", "إيقاف الطوارئ", `🛑 تم إلغاء ${cancelled} مهمة معلّقة يدوياً بواسطة المستخدم.`, "[]", nowIso()).run();
+      return json({ ok: true, cancelled });
+    }
+
+    // Compare judge: Gemini advisor picks / merges the two solutions
+    if (method === "POST" && path === "/api/tasks/compare-judge") {
+      const b = await req.json().catch(() => ({}));
+      let pair = [];
+      if (Array.isArray(b.task_ids) && b.task_ids.length === 2) {
+        for (const id of b.task_ids) {
+          const t = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(id).first();
+          if (t) pair.push(t);
+        }
+      } else if (b.compare_batch_id) {
+        const { results } = await env.DB.prepare("SELECT * FROM tasks WHERE compare_batch_id = ? ORDER BY created_at ASC LIMIT 2").bind(b.compare_batch_id).all();
+        pair = results || [];
+      }
+      if (pair.length !== 2) return json({ error: "محتاج مهمتين للمقارنة" }, 400);
+      if (pair.some(t => t.status !== "done" || !(t.result_md || "").trim())) {
+        return json({ error: "الحلّين لسه ما اكتملوش، استنى لما الاتنين يخلصوا" }, 400);
+      }
+      const memPrefix = await groupMemoryPrefix(env, pair[0].group_id);
+      const judgePrompt = `${memPrefix}انت حكم محايد. قارن بين الحلّين دول لنفس الطلب، اختار الأفضل أو ادمجهم في نسخة نهائية واحدة، واشرح اختيارك باختصار في الأول وبعدين اعرض النسخة النهائية كاملة.\n\nالطلب الأصلي:\n${pair[0].input_text}\n\n--- الحل الأول (${pair[0].assigned_to}) ---\n${pair[0].result_md}\n\n--- الحل الثاني (${pair[1].assigned_to}) ---\n${pair[1].result_md}`;
+      try {
+        const out = await callGeminiWithRotation(env, "advisor", [{ role: "user", parts: [{ text: judgePrompt }] }]);
+        await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, created_at) VALUES (?,?,?,?,?,?,?)")
+          .bind(uid("msg"), pair[0].group_id, "gemini", `✨ حكم Gemini (${out.keyLabel})`, out.text, "[]", nowIso()).run();
+        return json({ ok: true, verdict: out.text });
+      } catch (e) {
+        return json({ error: "فشل حكم Gemini: " + String(e.message || e) }, 502);
+      }
+    }
+
+    // Export code as a private GitHub Gist (only when GITHUB_TOKEN is set)
+    if (method === "POST" && path === "/api/export/gist") {
+      if (!env.GITHUB_TOKEN) return json({ error: "رفع Gist مش مفعّل: حط GITHUB_TOKEN في متغيرات Cloudflare الأول" }, 400);
+      const b = await req.json().catch(() => ({}));
+      const content = String(b.content || "");
+      if (!content.trim()) return json({ error: "مفيش محتوى لرفعه" }, 400);
+      const filename = String(b.filename || "muse-hub-code.txt").replace(/[^a-zA-Z0-9._-]/g, "_");
+      const res = await fetch("https://api.github.com/gists", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${env.GITHUB_TOKEN}`,
+          "Accept": "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "muse-squad-hub",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ description: b.description || "Muse Squad Hub code export", public: false, files: { [filename]: { content } } })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return json({ error: "فشل إنشاء Gist: " + (data.message || ("HTTP " + res.status)) }, 502);
+      return json({ ok: true, url: data.html_url || "" });
     }
 
     return json({ error: "not_found" }, 404);

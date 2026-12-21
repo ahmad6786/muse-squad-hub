@@ -61,6 +61,10 @@
   .modal { background: #141418; border-top: 1px solid var(--border); border-radius: 20px 20px 0 0; width: 100%; max-width: 720px; max-height: 88vh; overflow-y: auto; padding: 18px 16px 28px; }
   .toast { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); background: #22222c; border: 1px solid var(--accent); color: #fff; padding: 9px 16px; border-radius: 999px; font-size: 13px; z-index: 99; display: none; }
   .media-thumb { max-width: 100%; border-radius: 10px; margin-top: 8px; border: 1px solid var(--border); }
+  .btn-danger { background: rgba(239,68,68,0.14); color: #fca5a5; border: 1px solid rgba(239,68,68,0.45); }
+  .compare-tabs { display: flex; gap: 6px; margin: 8px 0; }
+  .compare-tab { flex: 1; padding: 8px; border-radius: 10px; background: #1e1e25; border: 1px solid var(--border); color: var(--muted); font-size: 12px; font-weight: 700; cursor: pointer; }
+  .compare-tab.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -87,9 +91,14 @@
     </div>
     <span style="display:flex;gap:6px;"><button class="btn btn-sec btn-sm" id="auto-refresh-btn" onclick="toggleAutoRefresh()">تحديث تلقائي كل 15 ثانية</button><button class="btn btn-sec btn-sm" onclick="loadGroupFeed()">تحديث</button></span>
   </div>
+  <div style="display:flex;gap:6px;margin-bottom:10px;">
+    <button class="btn btn-sec btn-sm" onclick="openMemoryModal()">📌 ذاكرة الجروب</button>
+    <button class="btn btn-danger btn-sm" onclick="clearQueue()">🛑 إيقاف المعلّق</button>
+  </div>
   <div class="chips" id="blueprints-bar" style="margin-bottom:10px;"></div>
   <div class="chips" id="target-chips" style="margin-bottom:10px;"></div>
   <div id="chat-tasks"></div>
+  <div id="compare-cards"></div>
   <div id="chat-messages" class="chat-wrap"></div>
 
   <div class="composer">
@@ -98,6 +107,7 @@
       <span class="chip" data-pri="1" onclick="setPriority(1)">🔴 عاجل</span>
       <span class="chip on" data-pri="2" onclick="setPriority(2)">🟣 عادي</span>
       <span class="chip" data-pri="3" onclick="setPriority(3)">⚪ منخفض</span>
+      <span class="chip" id="compare-chip" onclick="toggleCompare()">⚔️ مقارنة</span>
     </div>
     <div class="composer-row">
       <input type="file" id="file-input" style="display:none" onchange="handleFileUpload(event)" />
@@ -152,6 +162,12 @@
     <div class="sub" style="margin-top:10px;">رابط السيرفر الحالي: <b id="base-url-text"></b></div>
   </div>
   <div class="card">
+    <div class="title">🔔 إشعارات التطبيق</div>
+    <div class="sub" style="margin-top:6px;line-height:1.7;">فعّل الإشعارات عشان يوصلك تنبيه على التليفون أول ما مهمة تخلص أو تفشل أو مهلتها تنتهي، حتى والتطبيق مقفول.</div>
+    <button class="btn btn-primary" style="margin-top:10px;" onclick="enablePush()">🔔 تفعيل إشعارات التطبيق</button>
+    <div class="sub" id="push-status" style="margin-top:8px;"></div>
+  </div>
+  <div class="card">
     <div class="title">🗂️ تخزين الملفات (هجين D1 + Google Drive)</div>
     <div class="sub" id="gdrive-status" style="margin-top:8px;line-height:1.7;">حالة ربط Google Drive: جاري الفحص...</div>
     <div class="sub" style="margin-top:6px;line-height:1.7;">الملفات لحد 1.5 ميجابايت بتتحفظ في قاعدة البيانات، والأكبر لحد 25 ميجابايت بتروح Google Drive بتاعك، والأكبر من كده ارفعه على Drive والصق رابطه من زر 🔗 في الشات. خطوات التفعيل في ملف docs/GDRIVE-SETUP-AR.md في الريبو.</div>
@@ -162,6 +178,16 @@
     <label>الحساب اللي البرومبت هيتبعت له</label>
     <select id="prompt-account" onchange="renderPrompts()"></select>
     <div id="prompts-list" style="margin-top:10px;"></div>
+  </div>
+</div>
+
+<!-- MODAL: PINNED GROUP MEMORY -->
+<div id="modal-memory" class="modal-bg" onclick="if(event.target===this)closeModals()">
+  <div class="modal">
+    <div class="title">📌 ذاكرة الجروب الثابتة</div>
+    <div class="sub" style="margin-top:6px;line-height:1.7;">اكتب تفاصيل المشروع الثابتة (هيكل الملفات، لغة البرمجة، القواعد). هتتبعت تلقائيًا في بداية كل مهمة لأي وكيل في الجروب.</div>
+    <textarea id="memory-text" rows="9" placeholder="مثلاً: المشروع Rust + Tauri، الملفات في src/، ممنوع تغيير أسماء الدوال القديمة..."></textarea>
+    <button class="btn btn-primary" style="margin-top:12px;" onclick="saveMemory()">حفظ الذاكرة</button>
   </div>
 </div>
 
@@ -251,7 +277,7 @@
 <script>
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
-const state = { groups: [], agents: [], gemini: [], prompts: [], library: [], blueprints: [], appUrl: location.origin, activeGroup: null, selectedTargets: ['LEADER'], pendingMedia: [], mediaRecorder: null, audioChunks: [], priority: 2, lastFeedTasks: [], autoRefresh: false, autoTimer: null, gdriveEnabled: false };
+const state = { groups: [], agents: [], gemini: [], prompts: [], library: [], blueprints: [], appUrl: location.origin, activeGroup: null, selectedTargets: ['LEADER'], pendingMedia: [], mediaRecorder: null, audioChunks: [], priority: 2, lastFeedTasks: [], autoRefresh: false, autoTimer: null, gdriveEnabled: false, compareMode: false, compareBatches: {}, compareTab: {}, msgById: {} };
 
 function pinHeaders() {
   const p = localStorage.getItem('muse_hub_pin') || '';
@@ -358,6 +384,9 @@ async function loadAll() {
     state.groups = g.groups || []; state.agents = a.accounts || []; state.gemini = gm.keys || []; state.prompts = pr.prompts || []; state.library = pr.library || []; state.appUrl = pr.app_url || location.origin;
     cacheSet('all', { groups: state.groups, agents: state.agents, gemini: state.gemini, prompts: state.prompts, library: state.library, appUrl: state.appUrl });
     renderGroups(); renderAccounts(); renderPrompts();
+    renderPushStatus();
+    const deepGroup = new URLSearchParams(location.search).get('group');
+    if (deepGroup && !state.activeGroup && state.groups.some(g => g.id === deepGroup)) openGroup(deepGroup);
   } catch (e) {}
 }
 
@@ -522,6 +551,9 @@ async function createGroup() {
 
 async function openGroup(groupId) {
   state.activeGroup = state.groups.find(g => g.id === groupId);
+  state.compareMode = false;
+  const cmpChip = document.getElementById('compare-chip');
+  if (cmpChip) cmpChip.classList.remove('on');
   state.selectedTargets = ['LEADER'];
   state.pendingMedia = [];
   document.getElementById('chat-title').textContent = state.activeGroup.name;
@@ -545,7 +577,21 @@ function renderTargetChips() {
     `<span class="chip ${state.selectedTargets.includes(c.id)?'on':''}" onclick="toggleTarget('${c.id}')">${escapeHtml(c.label)}</span>`
   ).join('');
 }
+function toggleCompare() {
+  state.compareMode = !state.compareMode;
+  document.getElementById('compare-chip').classList.toggle('on', state.compareMode);
+  state.selectedTargets = state.compareMode ? [] : ['LEADER'];
+  renderTargetChips();
+  toast(state.compareMode ? 'وضع المقارنة شغال: اختار حسابين بالظبط وابعت نفس الطلب' : 'اتقفل وضع المقارنة');
+}
 function toggleTarget(id) {
+  if (state.compareMode) {
+    if (state.selectedTargets.includes(id)) state.selectedTargets = state.selectedTargets.filter(x => x !== id);
+    else if (state.selectedTargets.length >= 2) return toast('المقارنة بين حسابين بس، شيل واحد الأول');
+    else state.selectedTargets.push(id);
+    renderTargetChips();
+    return;
+  }
   if (id === 'LEADER') { state.selectedTargets = ['LEADER']; }
   else {
     state.selectedTargets = state.selectedTargets.filter(x => x !== 'LEADER');
@@ -608,6 +654,7 @@ async function loadGroupFeed() {
 }
 function renderFeed(data) {
   state.lastFeedTasks = data.tasks || [];
+  renderCompareCards(data.tasks || []);
   const tasksEl = document.getElementById('chat-tasks');
   const activeTasks = (data.tasks || []).slice(0, 4);
   tasksEl.innerHTML = activeTasks.map(t => `
@@ -621,8 +668,11 @@ function renderFeed(data) {
     </div>
   `).join('');
 
+  const compareTaskIds = new Set((data.tasks || []).filter(t => t.compare_batch_id).map(t => t.id));
+  state.msgById = {};
+  (data.messages || []).forEach(m => { state.msgById[m.id] = m; });
   const msgEl = document.getElementById('chat-messages');
-  msgEl.innerHTML = (data.messages || []).map(m => {
+  msgEl.innerHTML = (data.messages || []).filter(m => !(m.task_id && compareTaskIds.has(m.task_id))).map(m => {
     const media = JSON.parse(m.media_urls_json || '[]').map(u =>
       /\.(png|jpg|jpeg|webp|gif)$/i.test(u)
         ? `<img class="media-thumb" src="${u}" />`
@@ -634,6 +684,7 @@ function renderFeed(data) {
       <div style="font-size:11px;opacity:.75;margin-bottom:4px;font-weight:700;">${escapeHtml(m.sender_label)}</div>
       <div>${formatMd(cleanContent)}</div>${media}
       ${reassign ? `<button class="btn btn-sec btn-sm" style="margin-top:8px;" onclick="reassignTask('${reassign[1]}')">↪️ إعادة إسناد لعامل آخر</button>` : ''}
+      ${extractCodeBlocks(cleanContent).length ? `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;"><button class="btn btn-sec btn-sm" onclick="downloadCodes('${m.id}')">📦 تحميل كل الأكواد</button><button class="btn btn-sec btn-sm" onclick="gistCodes('${m.id}')">رفع كـ GitHub Gist</button></div>` : ''}
     </div>`;
   }).join('');
 }
@@ -713,10 +764,11 @@ async function sendMessage() {
   const input = document.getElementById('msg-input');
   const text = input.value.trim();
   if (!text && !state.pendingMedia.length) return;
+  if (state.compareMode && state.selectedTargets.length !== 2) return toast('وضع المقارنة محتاج حسابين بالظبط، اخترت ' + state.selectedTargets.length);
   input.value = '';
   await api(`/api/groups/${state.activeGroup.id}/messages`, {
     method: 'POST',
-    body: JSON.stringify({ text, targets: state.selectedTargets, media_urls: state.pendingMedia, priority: state.priority })
+    body: JSON.stringify({ text, targets: state.selectedTargets, media_urls: state.pendingMedia, priority: state.priority, compare: state.compareMode })
   });
   state.pendingMedia = [];
   document.getElementById('attach-preview').style.display = 'none';
@@ -748,6 +800,194 @@ function formatMd(md='') {
     return escapeHtml(part).replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
   }).join('');
 }
+
+// ---- Pinned group memory ----
+function openMemoryModal() {
+  if (!state.activeGroup) return;
+  document.getElementById('memory-text').value = state.activeGroup.pinned_memory || '';
+  document.getElementById('modal-memory').classList.add('open');
+}
+async function saveMemory() {
+  const mem = document.getElementById('memory-text').value;
+  const data = await api(`/api/groups/${state.activeGroup.id}/memory`, { method: 'PATCH', body: JSON.stringify({ pinned_memory: mem }) });
+  state.activeGroup.pinned_memory = data.pinned_memory;
+  const g = state.groups.find(x => x.id === state.activeGroup.id);
+  if (g) g.pinned_memory = data.pinned_memory;
+  closeModals();
+  toast('اتحفظت ذاكرة الجروب ✓ هتتبعت مع كل مهمة');
+}
+
+// ---- Kill switch ----
+async function clearQueue() {
+  if (!state.activeGroup) return;
+  if (!confirm('هيتلغي كل المهام المعلّقة في الجروب ده فورًا. متأكد؟')) return;
+  const data = await api(`/api/groups/${state.activeGroup.id}/clear-queue`, { method: 'POST', body: JSON.stringify({}) });
+  toast(`اتلغى ${data.cancelled} مهمة معلّقة 🛑`);
+  await loadGroupFeed();
+}
+
+// ---- Compare mode ----
+function renderCompareCards(tasks) {
+  const el = document.getElementById('compare-cards');
+  if (!el) return;
+  const batches = {};
+  tasks.filter(t => t.compare_batch_id).forEach(t => {
+    (batches[t.compare_batch_id] = batches[t.compare_batch_id] || []).push(t);
+  });
+  state.compareBatches = batches;
+  const ids = Object.keys(batches).sort((a, b) =>
+    String(batches[b][0].created_at).localeCompare(String(batches[a][0].created_at)));
+  el.innerHTML = ids.map(bid => {
+    const pair = batches[bid].slice().sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    const active = Math.min(state.compareTab[bid] || 0, pair.length - 1);
+    const t = pair[active];
+    const bothDone = pair.length === 2 && pair.every(x => x.status === 'done' && (x.result_md || '').trim());
+    const body = t.status === 'done' && (t.result_md || '').trim()
+      ? formatMd(t.result_md)
+      : `<div class="sub">${t.status === 'failed' ? '❌ الحل ده فشل' : '⏳ لسه بيتنفذ...'}</div>`;
+    return `<div class="card" style="border-color:var(--accent);">
+      <div class="title" style="font-size:13px;">⚔️ مقارنة: ${escapeHtml(pair[0].title)}</div>
+      <div class="compare-tabs">${pair.map((x, i) =>
+        `<button class="compare-tab ${i === active ? 'on' : ''}" onclick="state.compareTab['${bid}']=${i};renderCompareCards(state.lastFeedTasks)">${i === 0 ? 'الحل الأول' : 'الحل الثاني'} · ${escapeHtml(x.assigned_to)}</button>`).join('')}
+      </div>
+      <div style="line-height:1.6;font-size:14px;white-space:pre-wrap;word-break:break-word;">${body}</div>
+      ${extractCodeBlocks(t.result_md || '').length ? `<div style="margin-top:8px;"><button class="btn btn-sec btn-sm" onclick="downloadTaskCodes('${t.id}')">📦 تحميل كل الأكواد</button></div>` : ''}
+      <button class="btn btn-primary" style="margin-top:10px;${bothDone ? '' : 'opacity:.45;'}" ${bothDone ? '' : 'disabled'} onclick="judgeCompare('${bid}')">✨ خلّي Gemini يختار الأفضل أو يدمجهم</button>
+    </div>`;
+  }).join('');
+}
+async function judgeCompare(batchId) {
+  toast('Gemini بيقارن الحلّين...');
+  await api('/api/tasks/compare-judge', { method: 'POST', body: JSON.stringify({ compare_batch_id: batchId }) });
+  toast('وصل حكم Gemini ✓');
+  await loadGroupFeed();
+}
+
+// ---- 1-tap code export ----
+function extractCodeBlocks(md) {
+  const out = [];
+  const re = /```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g;
+  let m;
+  while ((m = re.exec(String(md || ''))) !== null) out.push({ lang: (m[1] || 'txt').toLowerCase(), code: m[2].replace(/\n$/, '') });
+  return out;
+}
+const LANG_EXT = { js: 'js', javascript: 'js', ts: 'ts', typescript: 'ts', py: 'py', python: 'py', rs: 'rs', rust: 'rs', html: 'html', css: 'css', json: 'json', sql: 'sql', sh: 'sh', bash: 'sh', kt: 'kt', kotlin: 'kt', java: 'java', c: 'c', cpp: 'cpp', go: 'go', md: 'md', txt: 'txt' };
+function crc32(bytes) {
+  let table = crc32.table;
+  if (!table) {
+    table = crc32.table = [];
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      table[n] = c >>> 0;
+    }
+  }
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) crc = table[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+function buildZip(files) {
+  const enc = new TextEncoder();
+  const chunks = [], central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = enc.encode(f.content), crc = crc32(data);
+    const head = new DataView(new ArrayBuffer(30));
+    head.setUint32(0, 0x04034b50, true); head.setUint16(4, 20, true);
+    head.setUint32(14, crc, true); head.setUint32(18, data.length, true); head.setUint32(22, data.length, true);
+    head.setUint16(26, name.length, true);
+    chunks.push(new Uint8Array(head.buffer), name, data);
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true); cen.setUint16(4, 20, true); cen.setUint16(6, 20, true);
+    cen.setUint32(16, crc, true); cen.setUint32(20, data.length, true); cen.setUint32(24, data.length, true);
+    cen.setUint16(28, name.length, true); cen.setUint32(42, offset, true);
+    central.push(new Uint8Array(cen.buffer), name);
+    offset += 30 + name.length + data.length;
+  }
+  const cenSize = central.reduce((a, c) => a + c.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cenSize, true); end.setUint32(16, offset, true);
+  return new Blob([...chunks, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+}
+function downloadBlocks(blocks) {
+  if (!blocks.length) return toast('مفيش أكواد في الرسالة دي');
+  const files = blocks.map((b, i) => ({ name: `code-${i + 1}.${LANG_EXT[b.lang] || 'txt'}`, content: b.code }));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(buildZip(files));
+  a.download = 'muse-hub-code.zip';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast(`اتحمّل ${files.length} ملف كود في zip ✓`);
+}
+function downloadCodes(msgId) {
+  const m = state.msgById[msgId];
+  if (m) downloadBlocks(extractCodeBlocks(m.content_md));
+}
+function downloadTaskCodes(taskId) {
+  const t = (state.lastFeedTasks || []).find(x => x.id === taskId);
+  if (t) downloadBlocks(extractCodeBlocks(t.result_md));
+}
+async function gistCodes(msgId) {
+  const m = state.msgById[msgId];
+  if (!m) return;
+  const blocks = extractCodeBlocks(m.content_md);
+  if (!blocks.length) return toast('مفيش أكواد في الرسالة دي');
+  const content = blocks.map((b, i) => `// ===== code-${i + 1} (${b.lang}) =====\n${b.code}`).join('\n\n');
+  const data = await api('/api/export/gist', { method: 'POST', body: JSON.stringify({ filename: 'muse-hub-code.txt', content }) });
+  copyText(data.url);
+  toast('اتعمل Gist خاص والرابط اتنسخ ✓');
+  window.open(data.url, '_blank');
+}
+
+// ---- Web Push notifications ----
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+async function renderPushStatus() {
+  const el = document.getElementById('push-status');
+  if (!el) return;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    el.textContent = 'المتصفح ده مش بيدعم إشعارات Push.';
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    el.textContent = sub
+      ? 'الإشعارات مفعّلة على الجهاز ده ✅'
+      : (Notification.permission === 'denied'
+        ? 'الإشعارات مرفوضة من إعدادات المتصفح، فعّلها من هناك الأول.'
+        : 'الإشعارات لسه مش مفعّلة على الجهاز ده.');
+  } catch (e) { el.textContent = ''; }
+}
+async function enablePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return toast('المتصفح ده مش بيدعم إشعارات Push');
+  }
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { renderPushStatus(); return toast('لازم تسمح بالإشعارات الأول'); }
+  const keyData = await api('/api/push/public-key');
+  if (!keyData.enabled || !keyData.public_key) return toast('مفاتيح الإشعارات لسه مش متظبطة على السيرفر');
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(keyData.public_key)
+    });
+  }
+  await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify(sub.toJSON()) });
+  renderPushStatus();
+  toast('اتفعّلت الإشعارات على الجهاز ده 🔔');
+}
+
 
 loadAll();
 </script>

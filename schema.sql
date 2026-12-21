@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS groups (
   leader_id TEXT NOT NULL,
   advisor_type TEXT DEFAULT '',
   advisor_id TEXT DEFAULT '',
+  pinned_memory TEXT DEFAULT '',
   created_at TEXT NOT NULL
 );
 
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   output_files_json TEXT DEFAULT '[]',
   lease_until TEXT DEFAULT '',
   priority INTEGER NOT NULL DEFAULT 2,
+  compare_batch_id TEXT DEFAULT '',
   retry_count INTEGER NOT NULL DEFAULT 0,
   max_retries INTEGER NOT NULL DEFAULT 2,
   idempotency_key TEXT DEFAULT '',
@@ -101,3 +103,13 @@ CREATE TABLE IF NOT EXISTS media_files (
   size_bytes INTEGER NOT NULL,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id TEXT PRIMARY KEY,
+  endpoint TEXT UNIQUE NOT NULL,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_compare ON tasks(compare_batch_id);
