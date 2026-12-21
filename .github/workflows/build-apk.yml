@@ -120,7 +120,10 @@ jobs:
         env:
           BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.KS_STORE_PASS }}
           BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.KS_KEY_PASS }}
-        run: bubblewrap build --skipPwaValidation
+        run: |
+          export ANDROID_HOME="$HOME/bubblewrap-sdk"
+          export ANDROID_SDK_ROOT="$HOME/bubblewrap-sdk"
+          bubblewrap build --skipPwaValidation
       - name: Verify signing certificate
         run: |
           ls -lh twa-build/*.apk
