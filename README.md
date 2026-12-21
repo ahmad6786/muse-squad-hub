@@ -23,7 +23,7 @@
 
 ## الخطوة 3: استخراج ملف الـ APK للتثبيت على أندرويد (طريقتان مجانيتان)
 * **الطريقة الأسرع (دقيقتان — PWABuilder):** افتح [pwabuilder.com](https://www.pwabuilder.com/) من متصفح تليفونك، الصق رابط تطبيقك على Cloudflare (`https://muse-squad-hub.xxx.workers.dev`)، واضغط **Package For Stores ← Android ← Download** لتحميل الـ APK وتثبيته.
-* **الطريقة التلقائية (GitHub Actions):** افتح تبويب **Actions** في مستودعك على GitHub، اختر **Build Muse Squad Hub Android APK**، اضغط **Run workflow**، الصق رابط تطبيقك على Cloudflare، وبعد 3 دقائق حمّل ملف `MuseSquadHub-APK` وثبّته على تليفونك.
+* **الطريقة التلقائية (GitHub Actions):** افتح تبويب **Actions** في مستودعك على GitHub، اختر **Build Muse Squad Hub Android APK (TWA)**، اضغط **Run workflow**، حط رابط تطبيقك على Cloudflare ورقم النسخة وكود نسخة أكبر من اللي قبله، وبعد دقائق حمّل ملف `MuseSquadHub-APK` وثبّته على تليفونك. الـAPK بقى TWA موقّع بمفتاح ثابت (أسرار `KS_B64` و`KS_STORE_PASS` و`KS_KEY_ALIAS` و`KS_KEY_PASS` في GitHub Actions) فإشعارات Push بتشتغل منه في الخلفية والتحديثات بتتثبت فوق بعضها.
 
 ## الخطوة 4: ربط حسابات Muse و Instinct و Gemini
 افتح التطبيق من تليفونك ← اذهب لتبويب **الحسابات (Accounts)**:
