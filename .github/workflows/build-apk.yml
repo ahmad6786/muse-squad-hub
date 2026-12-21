@@ -1,0 +1,50 @@
+name: Build Muse Squad Hub Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'Your live Cloudflare Workers URL (e.g. https://muse-squad-hub.yourname.workers.dev)'
+        required: true
+        type: string
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Initialize Capacitor Android Wrapper
+        run: |
+          mkdir -p apk-build/www && cd apk-build
+          echo "<h1>Loading Muse Squad Hub...</h1>" > www/index.html
+          npm init -y
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          cat << JSON > capacitor.config.json
+          {
+            "appId": "com.musesquad.hub",
+            "appName": "Muse Squad Hub",
+            "webDir": "www",
+            "server": {
+              "url": "${{ github.event.inputs.app_url }}",
+              "cleartext": false
+            }
+          }
+          JSON
+          npx cap add android
+      - name: Build Debug APK
+        run: |
+          cd apk-build/android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MuseSquadHub-APK
+          path: apk-build/android/app/build/outputs/apk/debug/app-debug.apk

@@ -1,0 +1,351 @@
+import { APP_HTML, MANIFEST_JSON, SW_JS, ICON_SVG } from "./ui.js";
+import { ROLE_PROMPTS } from "./prompts.js";
+
+const json = (data, status = 200, extraHeaders = {}) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...extraHeaders }
+  });
+
+const nowIso = () => new Date().toISOString();
+const uid = (p) => `${p}_${crypto.randomUUID().slice(0, 10)}`;
+
+async function sha256(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function checkAdmin(req, env) {
+  if (!env.APP_ADMIN_PIN) return true;
+  return req.headers.get("X-Admin-Pin") === env.APP_ADMIN_PIN;
+}
+
+async function authAgent(req, env, accountId) {
+  const auth = req.headers.get("Authorization") || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token) return null;
+  const hash = await sha256(token);
+  const row = await env.DB.prepare("SELECT * FROM agent_accounts WHERE id = ? AND api_key_hash = ?")
+    .bind(accountId, hash).first();
+  return row || null;
+}
+
+async function wakeAgent(env, accountId, taskId, title) {
+  const acc = await env.DB.prepare("SELECT * FROM agent_accounts WHERE id = ?").bind(accountId).first();
+  if (!acc) return;
+  // Always bump ping_version for Muse Zero-Token Hooks
+  await env.DB.prepare("UPDATE agent_accounts SET ping_version = ping_version + 1 WHERE id = ?")
+    .bind(accountId).run();
+
+  // If Instinct & configured with Resend + wake_email, send instant Push email
+  if (acc.provider === "instinct" && acc.wake_email && env.RESEND_API_KEY) {
+    await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${env.RESEND_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        from: env.RESEND_FROM_EMAIL || "MuseHub <onboarding@resend.dev>",
+        to: [acc.wake_email],
+        subject: `[TASK-WAKE] ${taskId} — ${title.slice(0, 60)}`,
+        text: `New task ready for ${acc.id}. Fetch via GET /api/accounts/${acc.id}/next-task`
+      })
+    }).catch(() => {});
+  }
+}
+
+async function callGeminiWithRotation(env, capability, contents, overrideModel = null) {
+  const { results: keys } = await env.DB.prepare(
+    "SELECT * FROM gemini_keys WHERE status = 'active' ORDER BY created_at ASC"
+  ).all();
+  const eligible = (keys || []).filter(k => {
+    try { return JSON.parse(k.capabilities_json || "[]").includes(capability); }
+    catch { return false; }
+  });
+  if (!eligible.length) throw new Error(`لا يوجد مفتاح Gemini مفعّل لوظيفة: ${capability}`);
+
+  let lastErr = "Gemini call failed";
+  for (const k of eligible) {
+    const modelMap = JSON.parse(k.model_map_json || "{}");
+    const model = overrideModel || modelMap[capability] || "gemini-helium";
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(k.api_key)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contents })
+    });
+    if (res.status === 429) {
+      await env.DB.prepare("UPDATE gemini_keys SET last_error = ? WHERE id = ?")
+        .bind("429 Quota — rotated", k.id).run();
+      lastErr = "Quota exceeded on key " + k.label;
+      continue;
+    }
+    const data = await res.json();
+    if (!res.ok) {
+      lastErr = data?.error?.message || `HTTP ${res.status}`;
+      continue;
+    }
+    const text = (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("\n").trim();
+    return { text, raw: data, keyLabel: k.label, model };
+  }
+  throw new Error(lastErr);
+}
+
+export default {
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    const path = url.pathname;
+    const method = req.method;
+
+    // Static PWA routes
+    if (method === "GET" && path === "/") return new Response(APP_HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    if (method === "GET" && path === "/manifest.json") return new Response(MANIFEST_JSON, { headers: { "Content-Type": "application/manifest+json" } });
+    if (method === "GET" && path === "/sw.js") return new Response(SW_JS, { headers: { "Content-Type": "application/javascript" } });
+    if (method === "GET" && path === "/icon.svg") return new Response(ICON_SVG, { headers: { "Content-Type": "image/svg+xml" } });
+
+    // 1. PUBLIC ZERO-TOKEN PING (for Muse Hooks — no secrets, no task content)
+    const pingMatch = path.match(/^\/ping\/([a-zA-Z0-9_-]+)$/);
+    if (method === "GET" && pingMatch) {
+      const accountId = pingMatch[1];
+      const acc = await env.DB.prepare("SELECT ping_version FROM agent_accounts WHERE id = ?").bind(accountId).first();
+      if (!acc) return json({ error: "not_found" }, 404);
+      const pending = await env.DB.prepare("SELECT COUNT(*) as c FROM tasks WHERE assigned_to = ? AND status = 'pending'").bind(accountId).first();
+      return json({ version: acc.ping_version, pending: pending?.c || 0 }, 200, { "Cache-Control": "no-store" });
+    }
+
+    // 2. AGENT API: ATOMIC CLAIM NEXT TASK (Muse Custom Connector / Instinct REST API)
+    const nextMatch = path.match(/^\/api\/accounts\/([a-zA-Z0-9_-]+)\/next-task$/);
+    if (method === "GET" && nextMatch) {
+      const accountId = nextMatch[1];
+      const acc = await authAgent(req, env, accountId);
+      if (!acc) return json({ error: "unauthorized" }, 401);
+
+      const now = nowIso();
+      await env.DB.prepare("UPDATE agent_accounts SET last_seen = ? WHERE id = ?").bind(now, accountId).run();
+      // Reclaim expired leases
+      await env.DB.prepare("UPDATE tasks SET status = 'pending', lease_until = '' WHERE assigned_to = ? AND status = 'in_progress' AND lease_until != '' AND lease_until < ?")
+        .bind(accountId, now).run();
+
+      const task = await env.DB.prepare("SELECT * FROM tasks WHERE assigned_to = ? AND status = 'pending' ORDER BY created_at ASC LIMIT 1")
+        .bind(accountId).first();
+      if (!task) return json({ task: null });
+
+      const leaseUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      const upd = await env.DB.prepare("UPDATE tasks SET status = 'in_progress', lease_until = ?, updated_at = ? WHERE id = ? AND status = 'pending'")
+        .bind(leaseUntil, now, task.id).run();
+      if (!upd.meta.changes) return json({ task: null });
+
+      return json({
+        task: {
+          task_id: task.id,
+          group_id: task.group_id,
+          title: task.title,
+          instructions: task.input_text,
+          media_urls: JSON.parse(task.media_urls_json || "[]"),
+          lease_until: leaseUntil
+        }
+      });
+    }
+
+    // 3. AGENT API: LEADER DELEGATE SUB-TASKS
+    const delMatch = path.match(/^\/api\/tasks\/([a-zA-Z0-9_-]+)\/delegate$/);
+    if (method === "POST" && delMatch) {
+      const parentId = delMatch[1];
+      const parent = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(parentId).first();
+      if (!parent) return json({ error: "task_not_found" }, 404);
+      const acc = await authAgent(req, env, parent.assigned_to);
+      if (!acc) return json({ error: "unauthorized" }, 401);
+
+      const body = await req.json();
+      const subtasks = body.subtasks || [];
+      const created = [];
+      for (const st of subtasks) {
+        const tid = uid("task");
+        const now = nowIso();
+        await env.DB.prepare(
+          "INSERT INTO tasks (id, group_id, parent_task_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+        ).bind(tid, parent.group_id, parentId, st.assigned_to, st.assigned_type || "muse", st.title || "Sub-task", st.instructions || "", JSON.stringify(st.media_urls || []), "pending", now, now).run();
+        await wakeAgent(env, st.assigned_to, tid, st.title || "Sub-task");
+        created.push(tid);
+      }
+      return json({ delegated: created });
+    }
+
+    // 4. AGENT API: IDEMPOTENT TASK COMPLETE
+    const compMatch = path.match(/^\/api\/tasks\/([a-zA-Z0-9_-]+)\/complete$/);
+    if (method === "POST" && compMatch) {
+      const taskId = compMatch[1];
+      const task = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(taskId).first();
+      if (!task) return json({ error: "task_not_found" }, 404);
+      const acc = await authAgent(req, env, task.assigned_to);
+      if (!acc) return json({ error: "unauthorized" }, 401);
+
+      if (task.status === "done") return json({ ok: true, idempotent: true });
+      const body = await req.json();
+      const now = nowIso();
+      await env.DB.prepare("UPDATE tasks SET status = 'done', result_md = ?, output_files_json = ?, updated_at = ? WHERE id = ?")
+        .bind(body.result_md || "", JSON.stringify(body.output_files || []), now, taskId).run();
+
+      await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, task_id, created_at) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(uid("msg"), task.group_id, acc.provider, acc.label, body.result_md || "(تم التنفيذ)", JSON.stringify(body.output_files || []), taskId, now).run();
+
+      // If this was a sub-task and all siblings are done, wake parent Leader
+      if (task.parent_task_id) {
+        const rem = await env.DB.prepare("SELECT COUNT(*) as c FROM tasks WHERE parent_task_id = ? AND status != 'done'").bind(task.parent_task_id).first();
+        if ((rem?.c || 0) === 0) {
+          const parent = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(task.parent_task_id).first();
+          if (parent) await wakeAgent(env, parent.assigned_to, parent.id, "All workers finished");
+        }
+      }
+      return json({ ok: true });
+    }
+
+    // 5. MEDIA R2 DOWNLOAD (Public/Signed path)
+    const mediaGet = path.match(/^\/api\/media\/(.+)$/);
+    if (method === "GET" && mediaGet) {
+      if (!env.MEDIA) return json({ error: "R2 MEDIA bucket not bound" }, 500);
+      const obj = await env.MEDIA.get(mediaGet[1]);
+      if (!obj) return new Response("Not Found", { status: 404 });
+      return new Response(obj.body, { headers: { "Content-Type": obj.httpMetadata?.contentType || "application/octet-stream" } });
+    }
+
+    // ---- ADMIN-PROTECTED DASHBOARD ROUTES ----
+    if (!checkAdmin(req, env)) return json({ error: "رمز الحماية (Admin PIN) غير صحيح" }, 401);
+
+    if (method === "GET" && path === "/api/prompts") return json({ prompts: ROLE_PROMPTS });
+
+    // Upload media to R2
+    if (method === "POST" && path === "/api/media/upload") {
+      if (!env.MEDIA) return json({ error: "اربط R2 Bucket باسم MEDIA في Cloudflare" }, 500);
+      const fd = await req.formData();
+      const file = fd.get("file");
+      if (!file) return json({ error: "no_file" }, 400);
+      const key = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+      await env.MEDIA.put(key, file.stream(), { httpMetadata: { contentType: file.type || "application/octet-stream" } });
+      return json({ key, url: `${url.origin}/api/media/${key}` });
+    }
+
+    // Voice transcription via Gemini API (Egyptian Arabic)
+    if (method === "POST" && path === "/api/voice/transcribe") {
+      const fd = await req.formData();
+      const audio = fd.get("audio");
+      if (!audio) return json({ error: "no_audio" }, 400);
+      const arr = new Uint8Array(await audio.arrayBuffer());
+      let bin = ""; for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+      const b64 = btoa(bin);
+      const prompt = (ROLE_PROMPTS.find(p => p.id === "voice_transcriber") || {}).prompt;
+      const out = await callGeminiWithRotation(env, "voice", [{
+        role: "user",
+        parts: [{ text: prompt }, { inline_data: { mime_type: audio.type || "audio/webm", data: b64 } }]
+      }]);
+      return json({ text: out.text, key: out.keyLabel, model: out.model });
+    }
+
+    // Agents CRUD (Muse & Instinct)
+    if (method === "GET" && path === "/api/accounts/agents") {
+      const { results } = await env.DB.prepare("SELECT id, provider, label, role_template, ping_version, wake_email, last_seen, created_at FROM agent_accounts ORDER BY created_at DESC").all();
+      return json({ accounts: results || [] });
+    }
+    if (method === "POST" && path === "/api/accounts/agents") {
+      const body = await req.json();
+      const id = uid(body.provider === "instinct" ? "inst" : "muse");
+      const rawKey = `msh_${crypto.randomUUID().replace(/-/g, "")}`;
+      const hash = await sha256(rawKey);
+      const pr = (ROLE_PROMPTS.find(p => p.id === body.role_template) || {}).prompt || "";
+      await env.DB.prepare("INSERT INTO agent_accounts (id, provider, label, role_template, custom_prompt, api_key_hash, ping_version, wake_email, created_at) VALUES (?,?,?,?,?,?,?,?,?)")
+        .bind(id, body.provider || "muse", body.label, body.role_template || "core_dev", body.custom_prompt || pr, hash, 1, body.wake_email || "", nowIso()).run();
+
+      const setup_prompt = body.provider === "instinct"
+        ? `اربطني بسيرفر ${url.origin} عبر REST API (Authorization: Bearer ${rawKey} — ضعه في الـ Vault).\nالسحب: GET ${url.origin}/api/accounts/${id}/next-task\nالرفع: POST ${url.origin}/api/tasks/{task_id}/complete\nعند وصول إيميل [TASK-WAKE] استيقظ فوراً ونفذ المهمة.\n\nدوري الثابت:\n${pr}`
+        : `1) أنشئ Custom Connector على ${url.origin}/api بالمفتاح التالي في صفحة الإدخال الآمن: ${rawKey} (الهيدر: Authorization: Bearer) واضبط الصلاحيات على Allow.\n\n2) أنشئ Hook يراقب ${url.origin}/ping/${id} كل 20 ثانية (صفر توكنز) وعند تغير version اسحب المهمة من ${url.origin}/api/accounts/${id}/next-task ونفذها وارفعها إلى ${url.origin}/api/tasks/{task_id}/complete.\n\n3) دوري الثابت:\n${pr}`;
+      return json({ id, api_key: rawKey, setup_prompt });
+    }
+
+    // Multi-Gemini Keys CRUD
+    if (method === "GET" && path === "/api/accounts/gemini") {
+      const { results } = await env.DB.prepare("SELECT id, label, capabilities_json, model_map_json, status, last_error, created_at FROM gemini_keys ORDER BY created_at DESC").all();
+      return json({ keys: results || [] });
+    }
+    if (method === "POST" && path === "/api/accounts/gemini") {
+      const body = await req.json();
+      const id = uid("gem");
+      await env.DB.prepare("INSERT INTO gemini_keys (id, label, api_key, capabilities_json, created_at) VALUES (?,?,?,?,?)")
+        .bind(id, body.label, body.api_key, JSON.stringify(body.capabilities || ["voice", "advisor", "vision"]), nowIso()).run();
+      return json({ id });
+    }
+
+    // Groups CRUD
+    if (method === "GET" && path === "/api/groups") {
+      const { results: groups } = await env.DB.prepare("SELECT * FROM groups ORDER BY created_at DESC").all();
+      const { results: members } = await env.DB.prepare("SELECT * FROM group_members").all();
+      const enriched = (groups || []).map(g => ({ ...g, members: (members || []).filter(m => m.group_id === g.id) }));
+      return json({ groups: enriched });
+    }
+    if (method === "POST" && path === "/api/groups") {
+      const b = await req.json();
+      const gid = uid("grp");
+      await env.DB.prepare("INSERT INTO groups (id, name, category, leader_type, leader_id, advisor_type, advisor_id, created_at) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(gid, b.name, b.category || "coding", b.leader_type || "muse", b.leader_id, b.advisor_type || "", b.advisor_id || "", nowIso()).run();
+      for (const m of (b.members || [])) {
+        await env.DB.prepare("INSERT INTO group_members (id, group_id, member_type, member_id, role_label, role_prompt) VALUES (?,?,?,?,?,?)")
+          .bind(uid("mem"), gid, m.member_type, m.member_id, m.role_label || m.member_id, m.role_prompt || "").run();
+      }
+      return json({ id: gid });
+    }
+
+    // Group Feed
+    const feedMatch = path.match(/^\/api\/groups\/([a-zA-Z0-9_-]+)\/feed$/);
+    if (method === "GET" && feedMatch) {
+      const gid = feedMatch[1];
+      const { results: messages } = await env.DB.prepare("SELECT * FROM messages WHERE group_id = ? ORDER BY created_at ASC LIMIT 80").bind(gid).all();
+      const { results: tasks } = await env.DB.prepare("SELECT * FROM tasks WHERE group_id = ? ORDER BY created_at DESC LIMIT 20").bind(gid).all();
+      return json({ messages: messages || [], tasks: tasks || [] });
+    }
+
+    // Send Message in Group (Supports Leader OR Direct Multi-Target e.g. 2 Workers OR Gemini)
+    const msgMatch = path.match(/^\/api\/groups\/([a-zA-Z0-9_-]+)\/messages$/);
+    if (method === "POST" && msgMatch) {
+      const gid = msgMatch[1];
+      const group = await env.DB.prepare("SELECT * FROM groups WHERE id = ?").bind(gid).first();
+      if (!group) return json({ error: "group_not_found" }, 404);
+      const b = await req.json();
+      const now = nowIso();
+      await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, created_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(uid("msg"), gid, "user", "أنت", b.text || "(مرفق)", JSON.stringify(b.media_urls || []), now).run();
+
+      const targets = (b.targets && b.targets.length) ? b.targets : ["LEADER"];
+      for (const t of targets) {
+        const [tType, tId] = t === "LEADER" ? [group.leader_type, group.leader_id] : t.split(":");
+        const tid = uid("task");
+        await env.DB.prepare("INSERT INTO tasks (id, group_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+          .bind(tid, gid, tId, tType, (b.text || "مهمة جديدة").slice(0, 60), b.text || "", JSON.stringify(b.media_urls || []), "pending", now, now).run();
+
+        if (tType === "gemini") {
+          ctx.waitUntil((async () => {
+            try {
+              const out = await callGeminiWithRotation(env, t === "LEADER" ? "leader" : "advisor", [
+                { role: "user", parts: [{ text: b.text || "" }] }
+              ]);
+              await env.DB.prepare("UPDATE tasks SET status='done', result_md=?, updated_at=? WHERE id=?").bind(out.text, nowIso(), tid).run();
+              await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, task_id, created_at) VALUES (?,?,?,?,?,?,?)")
+                .bind(uid("msg"), gid, "gemini", `Gemini (${out.keyLabel})`, out.text, tid, nowIso()).run();
+            } catch (e) {
+              await env.DB.prepare("UPDATE tasks SET status='failed', result_md=?, updated_at=? WHERE id=?").bind(String(e.message), nowIso(), tid).run();
+            }
+          })());
+        } else {
+          await wakeAgent(env, tId, tid, b.text || "New Task");
+        }
+      }
+      return json({ ok: true });
+    }
+
+    if (method === "GET" && path === "/api/tasks") {
+      const { results } = await env.DB.prepare("SELECT * FROM tasks ORDER BY created_at DESC LIMIT 50").all();
+      return json({ tasks: results || [] });
+    }
+
+    return json({ error: "not_found" }, 404);
+  }
+};

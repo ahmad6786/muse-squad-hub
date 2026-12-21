@@ -1,0 +1,25 @@
+name: Validate Worker
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Syntax check
+        run: |
+          node --check src/worker.js
+          node --check src/ui.js
+          node --check src/prompts.js
+          node -e "import('./src/worker.js').then(()=>console.log('import ok'))"
+      - name: Package source
+        run: zip -r muse-squad-hub-source.zip . -x '.git/*'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: muse-squad-hub-source
+          path: muse-squad-hub-source.zip

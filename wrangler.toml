@@ -1,0 +1,19 @@
+name = "muse-squad-hub"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "muse-squad-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "muse-squad-media"
+
+[vars]
+APP_NAME = "Muse Squad Hub"
+# Set secrets in Cloudflare Dashboard -> Settings -> Variables & Secrets:
+# APP_ADMIN_PIN       (optional 4-8 digit PIN to protect your dashboard)
+# RESEND_API_KEY      (optional free Resend.com key to wake Instinct via Gmail Push)
+# RESEND_FROM_EMAIL   (e.g. onboarding@resend.dev or your verified domain)

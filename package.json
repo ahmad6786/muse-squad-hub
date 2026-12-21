@@ -1,0 +1,15 @@
+{
+  "name": "muse-squad-hub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Free multi-agent Android APK & Cloudflare Workers hub for Meta Muse, Instinct, and Gemini API",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute muse-squad-db --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^3.90.0"
+  },
+  "type": "module"
+}
