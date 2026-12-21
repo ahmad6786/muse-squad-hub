@@ -7,6 +7,17 @@ on:
         description: 'Your live Cloudflare Workers URL (e.g. https://muse-squad-hub.yourname.workers.dev)'
         required: true
         type: string
+        default: 'https://muse-squad-hub.ahmaddergham17.workers.dev'
+      version_name:
+        description: 'Version name shown in the app (e.g. 1.7.0)'
+        required: true
+        type: string
+        default: '1.7.0'
+      version_code:
+        description: 'Version code, must increase every release (e.g. 17)'
+        required: true
+        type: string
+        default: '17'
 
 jobs:
   build-apk:
@@ -38,13 +49,55 @@ jobs:
           }
           JSON
           npx cap add android
-      - name: Build Debug APK
+      - name: Configure release signing and version
+        env:
+          KS_B64: ${{ secrets.KS_B64 }}
+          VERSION_NAME: ${{ github.event.inputs.version_name }}
+          VERSION_CODE: ${{ github.event.inputs.version_code }}
+        run: |
+          if [ -z "$KS_B64" ]; then echo "KS_B64 secret is missing"; exit 1; fi
+          echo "$KS_B64" | base64 -d > apk-build/android/release.p12
+          python3 - <<'PY'
+          import os, re, pathlib
+          p = pathlib.Path('apk-build/android/app/build.gradle')
+          s = p.read_text()
+          s = re.sub(r'versionCode\s+\d+', 'versionCode ' + os.environ['VERSION_CODE'], s, count=1)
+          s = re.sub(r'versionName\s+"[^"]*"', 'versionName "' + os.environ['VERSION_NAME'] + '"', s, count=1)
+          signing = '''
+              signingConfigs {
+                  release {
+                      storeFile file('../release.p12')
+                      storePassword System.getenv('KS_STORE_PASS')
+                      keyAlias System.getenv('KS_KEY_ALIAS')
+                      keyPassword System.getenv('KS_KEY_PASS')
+                      storeType 'PKCS12'
+                  }
+              }
+          '''
+          s = s.replace('    buildTypes {', signing + '    buildTypes {', 1)
+          s = s.replace('''        release {
+                  minifyEnabled false''', '''        release {
+                  signingConfig signingConfigs.release
+                  minifyEnabled false''', 1)
+          p.write_text(s)
+          print('patched build.gradle')
+          PY
+          grep -n "versionCode\|versionName\|signingConfig" apk-build/android/app/build.gradle
+      - name: Build Release APK
+        env:
+          KS_STORE_PASS: ${{ secrets.KS_STORE_PASS }}
+          KS_KEY_ALIAS: ${{ secrets.KS_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.KS_KEY_PASS }}
         run: |
           cd apk-build/android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
+      - name: Verify signing certificate
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs apk-build/android/app/build/outputs/apk/release/app-release.apk | grep -i "SHA-256 digest"
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: MuseSquadHub-APK
-          path: apk-build/android/app/build/outputs/apk/debug/app-debug.apk
+          path: apk-build/android/app/build/outputs/apk/release/app-release.apk
