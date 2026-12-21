@@ -31,6 +31,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
       - name: Install Bubblewrap
         run: npm install -g @bubblewrap/cli
       - name: Configure Bubblewrap JDK and Android SDK paths
@@ -43,6 +45,8 @@ jobs:
           }
           JSON
           cat ~/.bubblewrap/config.json
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls "$ANDROID_HOME" || true
           bubblewrap --version || true
       - name: Prepare TWA manifest and signing key
         env:
