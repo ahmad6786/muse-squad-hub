@@ -136,7 +136,9 @@
     <div class="title">🔐 إعدادات التطبيق</div>
     <label>رمز حماية التطبيق (Admin PIN - اختياري)</label>
     <input id="admin-pin-input" type="password" placeholder="أدخل PIN لو مفعّل في Cloudflare" />
-    <button class="btn btn-primary" style="margin-top:10px;" onclick="savePin()">حفظ الـ PIN</button>
+    <button class="btn btn-primary" style="margin-top:10px;" onclick="savePin()">حفظ الكود على الجهاز</button>
+    <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="clearPin()">مسح الكود المحفوظ من الجهاز</button>
+    <div class="sub" id="pin-status" style="margin-top:8px;"></div>
     <div class="sub" style="margin-top:10px;">رابط السيرفر الحالي: <b id="base-url-text"></b></div>
   </div>
   <div class="card">
@@ -264,14 +266,26 @@ function switchTab(tab) {
   if (tab === 'settings') renderPrompts();
 }
 function savePin() {
-  localStorage.setItem('muse_hub_pin', document.getElementById('admin-pin-input').value.trim());
-  toast('تم حفظ رمز الحماية ✓');
+  const v = document.getElementById('admin-pin-input').value.trim();
+  if (v) localStorage.setItem('muse_hub_pin', v); else localStorage.removeItem('muse_hub_pin');
+  renderPinStatus();
+  toast(v ? 'اتحفظ الكود على الجهاز ✓ مش هيتطلب كل مرة' : 'اتمسح الكود من الجهاز');
   loadAll();
+}
+function clearPin() {
+  localStorage.removeItem('muse_hub_pin');
+  document.getElementById('admin-pin-input').value = '';
+  renderPinStatus();
+  toast('اتمسح الكود المحفوظ من الجهاز');
+}
+function renderPinStatus() {
+  const el = document.getElementById('pin-status');
+  if (el) el.textContent = localStorage.getItem('muse_hub_pin') ? 'الكود محفوظ على الجهاز ده وهيتبعت تلقائيًا.' : 'مفيش كود محفوظ على الجهاز ده.';
 }
 
 async function loadAll() {
   document.getElementById('base-url-text').textContent = location.origin;
-  document.getElementById('admin-pin-input').value = localStorage.getItem('muse_hub_pin') || '';
+  document.getElementById('admin-pin-input').value = localStorage.getItem('muse_hub_pin') || ''; renderPinStatus();
   try {
     const [g, a, gm, pr] = await Promise.all([
       api('/api/groups'), api('/api/accounts/agents'), api('/api/accounts/gemini'), api('/api/prompts')
