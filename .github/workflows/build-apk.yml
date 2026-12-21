@@ -31,22 +31,29 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
       - name: Install Bubblewrap
         run: npm install -g @bubblewrap/cli
       - name: Configure Bubblewrap JDK and Android SDK paths
         run: |
+          # Bubblewrap expects an SDK root containing bin/sdkmanager plus
+          # build-tools/ and platform-tools/. The runner SDK keeps
+          # sdkmanager under cmdline-tools/latest/bin, so build a symlink root.
+          SDK_ROOT="$HOME/bubblewrap-sdk"
+          mkdir -p "$SDK_ROOT"
+          ln -sfn "$ANDROID_HOME/cmdline-tools/latest/bin" "$SDK_ROOT/bin"
+          ln -sfn "$ANDROID_HOME/build-tools" "$SDK_ROOT/build-tools"
+          ln -sfn "$ANDROID_HOME/platform-tools" "$SDK_ROOT/platform-tools"
+          ln -sfn "$ANDROID_HOME/platforms" "$SDK_ROOT/platforms"
+          ln -sfn "$ANDROID_HOME/licenses" "$SDK_ROOT/licenses" || true
+          ls -la "$SDK_ROOT" "$SDK_ROOT/bin" | head -30
           mkdir -p ~/.bubblewrap
           cat > ~/.bubblewrap/config.json <<JSON
           {
             "jdkPath": "$JAVA_HOME",
-            "androidSdkPath": "$ANDROID_HOME"
+            "androidSdkPath": "$SDK_ROOT"
           }
           JSON
           cat ~/.bubblewrap/config.json
-          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          ls "$ANDROID_HOME" || true
           bubblewrap --version || true
       - name: Prepare TWA manifest and signing key
         env:
