@@ -1,5 +1,5 @@
 import { APP_HTML, MANIFEST_JSON, SW_JS, ICON_SVG } from "./ui.js";
-import { ROLE_PROMPTS } from "./prompts.js";
+import { ROLE_PROMPTS, PROMPT_LIBRARY } from "./prompts.js";
 
 const json = (data, status = 200, extraHeaders = {}) =>
   new Response(JSON.stringify(data), {
@@ -221,7 +221,7 @@ export default {
     // ---- ADMIN-PROTECTED DASHBOARD ROUTES ----
     if (!checkAdmin(req, env)) return json({ error: "رمز الحماية (Admin PIN) غير صحيح" }, 401);
 
-    if (method === "GET" && path === "/api/prompts") return json({ prompts: ROLE_PROMPTS });
+    if (method === "GET" && path === "/api/prompts") return json({ prompts: ROLE_PROMPTS, library: PROMPT_LIBRARY, app_url: url.origin });
 
     // Upload media (Uses R2 if bound, otherwise free card-less D1 storage up to 1.5MB)
     if (method === "POST" && path === "/api/media/upload") {

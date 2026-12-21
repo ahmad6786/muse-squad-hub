@@ -146,6 +146,9 @@
   </div>
   <div class="card">
     <div class="title">📋 مكتبة البرومبتات الجاهزة للنسخ</div>
+    <div class="sub" style="margin-top:6px;line-height:1.7;">اختار الحساب الأول، وبعدين انسخ أي برومبت. لينك التطبيق ورقم الحساب بيتحطوا مكانهم تلقائيًا في النسخة المنسوخة.</div>
+    <label>الحساب اللي البرومبت هيتبعت له</label>
+    <select id="prompt-account" onchange="renderPrompts()"></select>
     <div id="prompts-list" style="margin-top:10px;"></div>
   </div>
 </div>
@@ -236,7 +239,7 @@
 <script>
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
-const state = { groups: [], agents: [], gemini: [], prompts: [], activeGroup: null, selectedTargets: ['LEADER'], pendingMedia: [], mediaRecorder: null, audioChunks: [] };
+const state = { groups: [], agents: [], gemini: [], prompts: [], library: [], appUrl: location.origin, activeGroup: null, selectedTargets: ['LEADER'], pendingMedia: [], mediaRecorder: null, audioChunks: [] };
 
 function pinHeaders() {
   const p = localStorage.getItem('muse_hub_pin') || '';
@@ -307,7 +310,7 @@ async function loadAll() {
     const [g, a, gm, pr] = await Promise.all([
       api('/api/groups'), api('/api/accounts/agents'), api('/api/accounts/gemini'), api('/api/prompts')
     ]);
-    state.groups = g.groups || []; state.agents = a.accounts || []; state.gemini = gm.keys || []; state.prompts = pr.prompts || [];
+    state.groups = g.groups || []; state.agents = a.accounts || []; state.gemini = gm.keys || []; state.prompts = pr.prompts || []; state.library = pr.library || []; state.appUrl = pr.app_url || location.origin;
     renderGroups(); renderAccounts(); renderPrompts();
   } catch (e) {}
 }
@@ -357,17 +360,48 @@ function renderAccounts() {
   `).join('') : '<div class="sub">لا توجد مفاتيح Gemini API بعد.</div>';
 }
 
+function fillPrompt(txt) {
+  const sel = document.getElementById('prompt-account');
+  const accId = sel ? sel.value : '';
+  let out = String(txt).split('[APP_URL]').join(state.appUrl || location.origin);
+  if (accId) out = out.split('[ACCOUNT_ID]').join(accId);
+  return out;
+}
+function copyPrompt(id) {
+  const p = (state.library.length ? state.library : state.prompts).find(x => x.id === id);
+  if (!p) return;
+  const filled = fillPrompt(p.prompt);
+  copyText(filled);
+  if (filled.includes('[ACCOUNT_ID]')) toast('اتنسخ ✓ بس اختار حساب الأول عشان رقم الحساب يتحط مكانه');
+}
 function renderPrompts() {
+  const sel = document.getElementById('prompt-account');
+  if (sel) {
+    const prev = sel.value;
+    sel.innerHTML = state.agents.length
+      ? state.agents.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.label)} (${escapeHtml(a.id)})</option>`).join('')
+      : '<option value="">مفيش حسابات لسه — أضف حساب من تبويب الحسابات</option>';
+    if (prev && state.agents.some(a => a.id === prev)) sel.value = prev;
+  }
   const el = document.getElementById('prompts-list');
-  el.innerHTML = state.prompts.map(p => `
+  const items = state.library.length ? state.library : state.prompts;
+  let lastSection = null;
+  el.innerHTML = items.map(p => {
+    const head = (p.section && p.section !== lastSection)
+      ? `<div class="title" style="margin:16px 0 8px;font-size:14px;">${escapeHtml(p.section)}</div>` : '';
+    lastSection = p.section || lastSection;
+    return head + `
     <div class="card" style="background:#111115;">
       <div class="card-row">
         <div class="title" style="font-size:13px;">${escapeHtml(p.title)}</div>
-        <button class="btn btn-sec btn-sm" onclick="copyText(${JSON.stringify(p.prompt)})">نسخ</button>
+        <button class="btn btn-sec btn-sm" onclick="copyPrompt('${p.id}')">نسخ</button>
       </div>
-      <div class="sub" style="margin-top:6px;">${escapeHtml(p.prompt)}</div>
-    </div>
-  `).join('');
+      <details style="margin-top:6px;">
+        <summary class="sub" style="cursor:pointer;">عرض النص</summary>
+        <div class="sub" style="margin-top:6px;white-space:pre-wrap;line-height:1.7;">${escapeHtml(fillPrompt(p.prompt))}</div>
+      </details>
+    </div>`;
+  }).join('');
 }
 
 function openAgentModal() {
