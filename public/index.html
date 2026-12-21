@@ -136,7 +136,10 @@
     <div class="title">🔐 إعدادات التطبيق</div>
     <label>رمز حماية التطبيق (Admin PIN - اختياري)</label>
     <input id="admin-pin-input" type="password" placeholder="أدخل PIN لو مفعّل في Cloudflare" />
-    <button class="btn btn-primary" style="margin-top:10px;" onclick="savePin()">حفظ الكود على الجهاز</button>
+    <button class="btn btn-primary" style="margin-top:10px;" onclick="generatePin()">أنشئ كود سري عشوائي</button>
+    <div class="sub" style="margin-top:8px;line-height:1.7;">الكود بيتولد على جهازك وبيتحفظ عليه. انسخه وحطه في Cloudflare ← Workers ← muse-squad-hub ← Settings ← Variables and Secrets باسم APP_ADMIN_PIN، وبعدها البرنامج هيستخدمه تلقائيًا.</div>
+    <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="copyPin()">نسخ الكود</button>
+    <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="savePin()">حفظ الكود المكتوب على الجهاز</button>
     <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="clearPin()">مسح الكود المحفوظ من الجهاز</button>
     <div class="sub" id="pin-status" style="margin-top:8px;"></div>
     <div class="sub" style="margin-top:10px;">رابط السيرفر الحالي: <b id="base-url-text"></b></div>
@@ -271,6 +274,20 @@ function savePin() {
   renderPinStatus();
   toast(v ? 'اتحفظ الكود على الجهاز ✓ مش هيتطلب كل مرة' : 'اتمسح الكود من الجهاز');
   loadAll();
+}
+function generatePin() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  const arr = new Uint32Array(24); crypto.getRandomValues(arr);
+  const code = [...arr].map(n => chars[n % chars.length]).join('');
+  document.getElementById('admin-pin-input').value = code;
+  localStorage.setItem('muse_hub_pin', code);
+  renderPinStatus();
+  toast('اتولد الكود واتحفظ على الجهاز ✓ انسخه وحطه في Cloudflare');
+}
+function copyPin() {
+  const v = document.getElementById('admin-pin-input').value.trim() || localStorage.getItem('muse_hub_pin') || '';
+  if (!v) return toast('مفيش كود لسه، دوس أنشئ كود سري');
+  copyText(v);
 }
 function clearPin() {
   localStorage.removeItem('muse_hub_pin');
