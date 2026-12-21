@@ -85,14 +85,20 @@
       <div id="chat-title" class="title"></div>
       <div id="chat-sub" class="sub"></div>
     </div>
-    <button class="btn btn-sec btn-sm" onclick="loadGroupFeed()">تحديث</button>
+    <span style="display:flex;gap:6px;"><button class="btn btn-sec btn-sm" id="auto-refresh-btn" onclick="toggleAutoRefresh()">تحديث تلقائي كل 15 ثانية</button><button class="btn btn-sec btn-sm" onclick="loadGroupFeed()">تحديث</button></span>
   </div>
+  <div class="chips" id="blueprints-bar" style="margin-bottom:10px;"></div>
   <div class="chips" id="target-chips" style="margin-bottom:10px;"></div>
   <div id="chat-tasks"></div>
   <div id="chat-messages" class="chat-wrap"></div>
 
   <div class="composer">
     <div id="attach-preview" class="sub" style="max-width:720px;margin:0 auto 6px;display:none;"></div>
+    <div class="chips" id="priority-chips" style="max-width:720px;margin:0 auto 8px;">
+      <span class="chip" data-pri="1" onclick="setPriority(1)">🔴 عاجل</span>
+      <span class="chip on" data-pri="2" onclick="setPriority(2)">🟣 عادي</span>
+      <span class="chip" data-pri="3" onclick="setPriority(3)">⚪ منخفض</span>
+    </div>
     <div class="composer-row">
       <input type="file" id="file-input" style="display:none" onchange="handleFileUpload(event)" />
       <button class="icon-btn" title="إرفاق ملف/صورة/فيديو" onclick="document.getElementById('file-input').click()">📎</button>
@@ -239,11 +245,35 @@
 <script>
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
-const state = { groups: [], agents: [], gemini: [], prompts: [], library: [], appUrl: location.origin, activeGroup: null, selectedTargets: ['LEADER'], pendingMedia: [], mediaRecorder: null, audioChunks: [] };
+const state = { groups: [], agents: [], gemini: [], prompts: [], library: [], blueprints: [], appUrl: location.origin, activeGroup: null, selectedTargets: ['LEADER'], pendingMedia: [], mediaRecorder: null, audioChunks: [], priority: 2, lastFeedTasks: [], autoRefresh: false, autoTimer: null };
 
 function pinHeaders() {
   const p = localStorage.getItem('muse_hub_pin') || '';
   return p ? { 'X-Admin-Pin': p } : {};
+}
+function cacheSet(key, val) { try { localStorage.setItem('muse_hub_cache_' + key, JSON.stringify(val)); } catch (e) {} }
+function cacheGet(key) { try { const v = localStorage.getItem('muse_hub_cache_' + key); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+function setPriority(p) {
+  state.priority = p;
+  document.querySelectorAll('#priority-chips .chip').forEach(c => c.classList.toggle('on', Number(c.dataset.pri) === p));
+}
+function priorityBadge(t) {
+  const p = Number(t.priority || 2);
+  const label = p === 1 ? '🔴 عاجل' : p === 3 ? '⚪ منخفض' : '🟣 عادي';
+  const retry = Number(t.retry_count || 0) ? ` · إعادة ${t.retry_count}/${t.max_retries ?? 2}` : '';
+  return `<span class="pill ${p===1?'pill-amber':p===3?'pill-gray':'pill-purple'}">${label}${retry}</span>`;
+}
+function toggleAutoRefresh() {
+  state.autoRefresh = !state.autoRefresh;
+  const btn = document.getElementById('auto-refresh-btn');
+  if (btn) btn.textContent = state.autoRefresh ? '⏸ إيقاف التحديث التلقائي' : 'تحديث تلقائي كل 15 ثانية';
+  if (state.autoTimer) { clearInterval(state.autoTimer); state.autoTimer = null; }
+  if (state.autoRefresh) {
+    state.autoTimer = setInterval(() => {
+      if (state.activeGroup && state.lastFeedTasks.some(t => t.status === 'in_progress')) loadGroupFeed();
+    }, 15000);
+    toast('التحديث التلقائي شغال كل 15 ثانية أثناء المهام الجارية');
+  }
 }
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...pinHeaders(), ...(opts.headers || {}) } });
@@ -306,11 +336,18 @@ function renderPinStatus() {
 async function loadAll() {
   document.getElementById('base-url-text').textContent = location.origin;
   document.getElementById('admin-pin-input').value = localStorage.getItem('muse_hub_pin') || ''; renderPinStatus();
+  const cached = cacheGet('all');
+  if (cached) {
+    state.groups = cached.groups || []; state.agents = cached.agents || []; state.gemini = cached.gemini || [];
+    state.prompts = cached.prompts || []; state.library = cached.library || []; state.appUrl = cached.appUrl || location.origin;
+    renderGroups(); renderAccounts(); renderPrompts();
+  }
   try {
     const [g, a, gm, pr] = await Promise.all([
       api('/api/groups'), api('/api/accounts/agents'), api('/api/accounts/gemini'), api('/api/prompts')
     ]);
     state.groups = g.groups || []; state.agents = a.accounts || []; state.gemini = gm.keys || []; state.prompts = pr.prompts || []; state.library = pr.library || []; state.appUrl = pr.app_url || location.origin;
+    cacheSet('all', { groups: state.groups, agents: state.agents, gemini: state.gemini, prompts: state.prompts, library: state.library, appUrl: state.appUrl });
     renderGroups(); renderAccounts(); renderPrompts();
   } catch (e) {}
 }
@@ -353,6 +390,7 @@ function renderAccounts() {
         <div>
           <div class="title">✨ ${escapeHtml(k.label)}</div>
           <div class="sub">الوظائف: ${(JSON.parse(k.capabilities_json||'[]')).join(' · ')}</div>
+          <div class="sub">اليوم: ${Number(k.requests_today||0)} طلب · ${Number(k.est_tokens_today||0).toLocaleString()} توكن · التدوير: ${(k.last_error||'').includes('429') ? '429 Rotated' : 'Active'}</div>
         </div>
         <span class="pill ${k.status==='active'?'pill-green':'pill-amber'}">${k.status}</span>
       </div>
@@ -482,7 +520,9 @@ async function openGroup(groupId) {
   renderTargetChips();
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.getElementById('view-chat').classList.add('active');
-  await loadGroupFeed();
+  const cachedFeed = cacheGet('feed_' + groupId);
+  if (cachedFeed) renderFeed(cachedFeed);
+  await Promise.all([loadGroupFeed(), loadBlueprints()]);
 }
 
 function renderTargetChips() {
@@ -507,18 +547,68 @@ function toggleTarget(id) {
   renderTargetChips();
 }
 
+async function loadBlueprints() {
+  if (!state.activeGroup) return;
+  try {
+    const data = await api(`/api/blueprints?group_id=${state.activeGroup.id}`);
+    state.blueprints = data.blueprints || [];
+  } catch (e) { state.blueprints = []; }
+  renderBlueprints();
+}
+function renderBlueprints() {
+  const el = document.getElementById('blueprints-bar');
+  if (!el) return;
+  el.innerHTML = '<span class="sub" style="align-self:center;">🧩 قوالب:</span>' +
+    state.blueprints.map(b => `<span class="chip" title="تشغيل القالب" onclick="runBlueprint('${b.id}')">▶️ ${escapeHtml(b.name)}</span>`).join('') +
+    '<span class="chip" onclick="saveBlueprint()">+ حفظ كقالب</span>';
+}
+async function runBlueprint(id) {
+  const input = document.getElementById('msg-input').value.trim();
+  await api(`/api/groups/${state.activeGroup.id}/run-blueprint`, { method: 'POST', body: JSON.stringify({ blueprint_id: id, input }) });
+  document.getElementById('msg-input').value = '';
+  toast('اتشغل القالب واتولدت المهام ✓');
+  await loadGroupFeed();
+}
+async function saveBlueprint() {
+  const name = prompt('اسم القالب (مثلاً: بناء ميزة + مراجعة كود)');
+  if (!name) return;
+  let steps = (state.lastFeedTasks || []).slice(0, 6).reverse().map(t => ({
+    title: t.title, instructions: t.input_text || t.title,
+    assigned_to: t.assigned_to, assigned_type: t.assigned_type, priority: Number(t.priority || 2)
+  }));
+  if (!steps.length) {
+    const text = document.getElementById('msg-input').value.trim();
+    if (!text) return toast('اكتب مهمة في خانة الرسالة الأول أو ابعت مهام وبعدين احفظها كقالب');
+    steps = [{ title: text.slice(0, 60), instructions: text, assigned_to: 'LEADER', priority: state.priority }];
+  }
+  await api('/api/blueprints', { method: 'POST', body: JSON.stringify({ group_id: state.activeGroup.id, name, steps }) });
+  toast('اتحفظ القالب ✓');
+  await loadBlueprints();
+}
+async function reassignTask(taskId) {
+  const data = await api(`/api/tasks/${taskId}/reassign`, { method: 'POST', body: JSON.stringify({}) });
+  toast('أعيد الإسناد إلى ' + data.assigned_to + ' ✓');
+  await loadGroupFeed();
+}
+
 async function loadGroupFeed() {
   if (!state.activeGroup) return;
   const data = await api(`/api/groups/${state.activeGroup.id}/feed`);
+  cacheSet('feed_' + state.activeGroup.id, data);
+  renderFeed(data);
+}
+function renderFeed(data) {
+  state.lastFeedTasks = data.tasks || [];
   const tasksEl = document.getElementById('chat-tasks');
   const activeTasks = (data.tasks || []).slice(0, 4);
   tasksEl.innerHTML = activeTasks.map(t => `
     <div class="card" style="padding:10px 12px;margin-bottom:8px;">
       <div class="card-row">
         <span style="font-size:12px;font-weight:700;">${escapeHtml(t.assigned_to)}</span>
-        <span class="pill ${t.status==='done'?'pill-green':t.status==='in_progress'?'pill-amber':'pill-gray'}">${t.status}</span>
+        <span style="display:flex;gap:5px;">${priorityBadge(t)}<span class="pill ${t.status==='done'?'pill-green':t.status==='in_progress'?'pill-amber':'pill-gray'}">${t.status}</span></span>
       </div>
       <div class="sub">${escapeHtml(t.title)}</div>
+      ${t.status==='failed' ? `<button class="btn btn-sec btn-sm" style="margin-top:8px;" onclick="reassignTask('${t.id}')">↪️ إعادة إسناد لعامل آخر</button>` : ''}
     </div>
   `).join('');
 
@@ -529,9 +619,12 @@ async function loadGroupFeed() {
         ? `<img class="media-thumb" src="${u}" />`
         : `<div style="margin-top:6px;"><a href="${u}" target="_blank" style="color:#c4b5fd;">📎 تحميل الملف المرفق</a></div>`
     ).join('');
+    const reassign = /\[REASSIGN:([a-zA-Z0-9_-]+)\]/.exec(m.content_md || '');
+    const cleanContent = (m.content_md || '').replace(/\[REASSIGN:[a-zA-Z0-9_-]+\]/, '').trim();
     return `<div class="bubble ${m.sender_type==='user'?'bubble-user':'bubble-agent'}">
       <div style="font-size:11px;opacity:.75;margin-bottom:4px;font-weight:700;">${escapeHtml(m.sender_label)}</div>
-      <div>${formatMd(m.content_md)}</div>${media}
+      <div>${formatMd(cleanContent)}</div>${media}
+      ${reassign ? `<button class="btn btn-sec btn-sm" style="margin-top:8px;" onclick="reassignTask('${reassign[1]}')">↪️ إعادة إسناد لعامل آخر</button>` : ''}
     </div>`;
   }).join('');
 }
@@ -582,7 +675,7 @@ async function sendMessage() {
   input.value = '';
   await api(`/api/groups/${state.activeGroup.id}/messages`, {
     method: 'POST',
-    body: JSON.stringify({ text, targets: state.selectedTargets, media_urls: state.pendingMedia })
+    body: JSON.stringify({ text, targets: state.selectedTargets, media_urls: state.pendingMedia, priority: state.priority })
   });
   state.pendingMedia = [];
   document.getElementById('attach-preview').style.display = 'none';
@@ -596,7 +689,7 @@ async function loadTasks() {
     <div class="card">
       <div class="card-row">
         <div class="title">${escapeHtml(t.title)}</div>
-        <span class="pill ${t.status==='done'?'pill-green':t.status==='in_progress'?'pill-amber':'pill-gray'}">${t.status}</span>
+        <span style="display:flex;gap:5px;">${priorityBadge(t)}<span class="pill ${t.status==='done'?'pill-green':t.status==='in_progress'?'pill-amber':'pill-gray'}">${t.status}</span></span>
       </div>
       <div class="sub">المكلّف: ${escapeHtml(t.assigned_to)} (${t.assigned_type})</div>
     </div>

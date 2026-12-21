@@ -55,7 +55,50 @@ async function wakeAgent(env, accountId, taskId, title) {
   }
 }
 
+const normPriority = (v) => [1,2,3].includes(Number(v)) ? Number(v) : 2;
+
+// Auto-retry / failover: reclaim expired in_progress leases.
+async function reclaimExpiredLeases(env, filter = {}) {
+  const now = nowIso();
+  let q = "SELECT * FROM tasks WHERE status = 'in_progress' AND lease_until != '' AND lease_until < ?";
+  const binds = [now];
+  if (filter.accountId) { q += " AND assigned_to = ?"; binds.push(filter.accountId); }
+  if (filter.groupId) { q += " AND group_id = ?"; binds.push(filter.groupId); }
+  const { results } = await env.DB.prepare(q).bind(...binds).all();
+  for (const t of (results || [])) {
+    const retry = Number(t.retry_count || 0), max = Number(t.max_retries ?? 2);
+    if (retry < max) {
+      const upd = await env.DB.prepare("UPDATE tasks SET status='pending', lease_until='', retry_count=retry_count+1, updated_at=? WHERE id=? AND status='in_progress' AND lease_until < ?")
+        .bind(now, t.id, now).run();
+      if (upd.meta.changes && t.assigned_type !== "gemini") await wakeAgent(env, t.assigned_to, t.id, t.title || "Retry task");
+    } else {
+      const upd = await env.DB.prepare("UPDATE tasks SET status='failed', lease_until='', updated_at=? WHERE id=? AND status='in_progress' AND lease_until < ?")
+        .bind(now, t.id, now).run();
+      if (upd.meta.changes) {
+        await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, task_id, created_at) VALUES (?,?,?,?,?,?,?,?)")
+          .bind(uid("msg"), t.group_id, "system", "تنبيه تعطل", `⚠️ المهمة «${t.title}» تعطلت بعد ${max} محاولات إعادة ولم تكتمل. [REASSIGN:${t.id}]`, "[]", t.id, now).run();
+      }
+    }
+  }
+}
+
+async function runGeminiTask(env, ctx, groupId, taskId, text, capability) {
+  ctx.waitUntil((async () => {
+    try {
+      const out = await callGeminiWithRotation(env, capability, [{ role: "user", parts: [{ text: text || "" }] }]);
+      await env.DB.prepare("UPDATE tasks SET status='done', result_md=?, updated_at=? WHERE id=?").bind(out.text, nowIso(), taskId).run();
+      await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, task_id, created_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(uid("msg"), groupId, "gemini", `Gemini (${out.keyLabel})`, out.text, taskId, nowIso()).run();
+    } catch (e) {
+      await env.DB.prepare("UPDATE tasks SET status='failed', result_md=?, updated_at=? WHERE id=?").bind(String(e.message), nowIso(), taskId).run();
+    }
+  })());
+}
+
 async function callGeminiWithRotation(env, capability, contents, overrideModel = null) {
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  await env.DB.prepare("UPDATE gemini_keys SET requests_today=0, est_tokens_today=0, last_reset_date=? WHERE COALESCE(last_reset_date,'') != ?")
+    .bind(todayUtc, todayUtc).run().catch(() => {});
   const { results: keys } = await env.DB.prepare(
     "SELECT * FROM gemini_keys WHERE status = 'active' ORDER BY created_at ASC"
   ).all();
@@ -87,6 +130,8 @@ async function callGeminiWithRotation(env, capability, contents, overrideModel =
       continue;
     }
     const text = (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("\n").trim();
+    await env.DB.prepare("UPDATE gemini_keys SET requests_today=requests_today+1, est_tokens_today=est_tokens_today+?, last_reset_date=? WHERE id=?")
+      .bind(Number(data?.usageMetadata?.totalTokenCount || 0), todayUtc, k.id).run().catch(() => {});
     return { text, raw: data, keyLabel: k.label, model };
   }
   throw new Error(lastErr);
@@ -123,11 +168,10 @@ export default {
 
       const now = nowIso();
       await env.DB.prepare("UPDATE agent_accounts SET last_seen = ? WHERE id = ?").bind(now, accountId).run();
-      // Reclaim expired leases
-      await env.DB.prepare("UPDATE tasks SET status = 'pending', lease_until = '' WHERE assigned_to = ? AND status = 'in_progress' AND lease_until != '' AND lease_until < ?")
-        .bind(accountId, now).run();
+      // Reclaim expired leases with auto-retry / failover
+      await reclaimExpiredLeases(env, { accountId });
 
-      const task = await env.DB.prepare("SELECT * FROM tasks WHERE assigned_to = ? AND status = 'pending' ORDER BY created_at ASC LIMIT 1")
+      const task = await env.DB.prepare("SELECT * FROM tasks WHERE assigned_to = ? AND status = 'pending' ORDER BY priority ASC, created_at ASC LIMIT 1")
         .bind(accountId).first();
       if (!task) return json({ task: null });
 
@@ -143,6 +187,8 @@ export default {
           title: task.title,
           instructions: task.input_text,
           media_urls: JSON.parse(task.media_urls_json || "[]"),
+          priority: task.priority ?? 2,
+          retry_count: task.retry_count ?? 0,
           lease_until: leaseUntil
         }
       });
@@ -164,8 +210,8 @@ export default {
         const tid = uid("task");
         const now = nowIso();
         await env.DB.prepare(
-          "INSERT INTO tasks (id, group_id, parent_task_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-        ).bind(tid, parent.group_id, parentId, st.assigned_to, st.assigned_type || "muse", st.title || "Sub-task", st.instructions || "", JSON.stringify(st.media_urls || []), "pending", now, now).run();
+          "INSERT INTO tasks (id, group_id, parent_task_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, priority, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+        ).bind(tid, parent.group_id, parentId, st.assigned_to, st.assigned_type || "muse", st.title || "Sub-task", st.instructions || "", JSON.stringify(st.media_urls || []), "pending", normPriority(st.priority), now, now).run();
         await wakeAgent(env, st.assigned_to, tid, st.title || "Sub-task");
         created.push(tid);
       }
@@ -284,7 +330,7 @@ export default {
 
     // Multi-Gemini Keys CRUD
     if (method === "GET" && path === "/api/accounts/gemini") {
-      const { results } = await env.DB.prepare("SELECT id, label, capabilities_json, model_map_json, status, last_error, created_at FROM gemini_keys ORDER BY created_at DESC").all();
+      const { results } = await env.DB.prepare("SELECT id, label, capabilities_json, model_map_json, status, last_error, requests_today, est_tokens_today, last_reset_date, created_at FROM gemini_keys ORDER BY created_at DESC").all();
       return json({ keys: results || [] });
     }
     if (method === "POST" && path === "/api/accounts/gemini") {
@@ -318,6 +364,7 @@ export default {
     const feedMatch = path.match(/^\/api\/groups\/([a-zA-Z0-9_-]+)\/feed$/);
     if (method === "GET" && feedMatch) {
       const gid = feedMatch[1];
+      await reclaimExpiredLeases(env, { groupId: gid });
       const { results: messages } = await env.DB.prepare("SELECT * FROM messages WHERE group_id = ? ORDER BY created_at ASC LIMIT 80").bind(gid).all();
       const { results: tasks } = await env.DB.prepare("SELECT * FROM tasks WHERE group_id = ? ORDER BY created_at DESC LIMIT 20").bind(gid).all();
       return json({ messages: messages || [], tasks: tasks || [] });
@@ -338,22 +385,11 @@ export default {
       for (const t of targets) {
         const [tType, tId] = t === "LEADER" ? [group.leader_type, group.leader_id] : t.split(":");
         const tid = uid("task");
-        await env.DB.prepare("INSERT INTO tasks (id, group_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
-          .bind(tid, gid, tId, tType, (b.text || "مهمة جديدة").slice(0, 60), b.text || "", JSON.stringify(b.media_urls || []), "pending", now, now).run();
+        await env.DB.prepare("INSERT INTO tasks (id, group_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, priority, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(tid, gid, tId, tType, (b.text || "مهمة جديدة").slice(0, 60), b.text || "", JSON.stringify(b.media_urls || []), "pending", normPriority(b.priority), now, now).run();
 
         if (tType === "gemini") {
-          ctx.waitUntil((async () => {
-            try {
-              const out = await callGeminiWithRotation(env, t === "LEADER" ? "leader" : "advisor", [
-                { role: "user", parts: [{ text: b.text || "" }] }
-              ]);
-              await env.DB.prepare("UPDATE tasks SET status='done', result_md=?, updated_at=? WHERE id=?").bind(out.text, nowIso(), tid).run();
-              await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, task_id, created_at) VALUES (?,?,?,?,?,?,?)")
-                .bind(uid("msg"), gid, "gemini", `Gemini (${out.keyLabel})`, out.text, tid, nowIso()).run();
-            } catch (e) {
-              await env.DB.prepare("UPDATE tasks SET status='failed', result_md=?, updated_at=? WHERE id=?").bind(String(e.message), nowIso(), tid).run();
-            }
-          })());
+          await runGeminiTask(env, ctx, gid, tid, b.text || "", t === "LEADER" ? "leader" : "advisor");
         } else {
           await wakeAgent(env, tId, tid, b.text || "New Task");
         }
@@ -362,8 +398,87 @@ export default {
     }
 
     if (method === "GET" && path === "/api/tasks") {
+      await reclaimExpiredLeases(env);
       const { results } = await env.DB.prepare("SELECT * FROM tasks ORDER BY created_at DESC LIMIT 50").all();
       return json({ tasks: results || [] });
+    }
+
+    // Job Blueprints
+    if (method === "GET" && path === "/api/blueprints") {
+      const gid = url.searchParams.get("group_id");
+      const q = gid
+        ? env.DB.prepare("SELECT * FROM blueprints WHERE group_id = ? ORDER BY created_at DESC").bind(gid)
+        : env.DB.prepare("SELECT * FROM blueprints ORDER BY created_at DESC");
+      const { results } = await q.all();
+      return json({ blueprints: (results || []).map(b => ({ ...b, steps: JSON.parse(b.steps_json || "[]") })) });
+    }
+    if (method === "POST" && path === "/api/blueprints") {
+      const b = await req.json();
+      const steps = Array.isArray(b.steps) ? b.steps.filter(x => x && (x.title || x.instructions || x.input_text)) : [];
+      if (!b.group_id || !b.name || !steps.length) return json({ error: "group_id وname وsteps مطلوبة" }, 400);
+      const group = await env.DB.prepare("SELECT id FROM groups WHERE id = ?").bind(b.group_id).first();
+      if (!group) return json({ error: "group_not_found" }, 404);
+      const id = uid("bp");
+      await env.DB.prepare("INSERT INTO blueprints (id, group_id, name, steps_json, created_at) VALUES (?,?,?,?,?)")
+        .bind(id, b.group_id, b.name, JSON.stringify(steps), nowIso()).run();
+      return json({ id });
+    }
+    const runBpMatch = path.match(/^\/api\/groups\/([a-zA-Z0-9_-]+)\/run-blueprint$/);
+    if (method === "POST" && runBpMatch) {
+      const gid = runBpMatch[1];
+      const group = await env.DB.prepare("SELECT * FROM groups WHERE id = ?").bind(gid).first();
+      if (!group) return json({ error: "group_not_found" }, 404);
+      const b = await req.json();
+      const bp = await env.DB.prepare("SELECT * FROM blueprints WHERE id = ? AND group_id = ?").bind(b.blueprint_id, gid).first();
+      if (!bp) return json({ error: "blueprint_not_found" }, 404);
+      const steps = JSON.parse(bp.steps_json || "[]");
+      const created = [];
+      const now = nowIso();
+      await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, created_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(uid("msg"), gid, "user", "أنت", `▶️ تشغيل قالب: ${bp.name}${b.input ? "\n" + b.input : ""}`, "[]", now).run();
+      for (const st of steps) {
+        let tType = st.assigned_type || "", tId = st.assigned_to || "";
+        if (!tId || tId === "LEADER") { tType = group.leader_type; tId = group.leader_id; }
+        else if (tId.includes(":")) { [tType, tId] = tId.split(":"); }
+        if (!tType) tType = "muse";
+        const text = [st.instructions || st.input_text || st.title || "", b.input || ""].filter(Boolean).join("\n\n");
+        const tid = uid("task");
+        await env.DB.prepare("INSERT INTO tasks (id, group_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, priority, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(tid, gid, tId, tType, st.title || text.slice(0, 60) || "مهمة قالب", text, JSON.stringify(st.media_urls || []), "pending", normPriority(st.priority), now, now).run();
+        created.push(tid);
+        if (tType === "gemini") await runGeminiTask(env, ctx, gid, tid, text, "advisor");
+        else await wakeAgent(env, tId, tid, st.title || "Blueprint task");
+      }
+      return json({ ok: true, tasks: created });
+    }
+
+    // Reassign a failed/stuck task to another worker
+    const reassignMatch = path.match(/^\/api\/tasks\/([a-zA-Z0-9_-]+)\/reassign$/);
+    if (method === "POST" && reassignMatch) {
+      const taskId = reassignMatch[1];
+      const task = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(taskId).first();
+      if (!task) return json({ error: "task_not_found" }, 404);
+      const b = await req.json().catch(() => ({}));
+      let tType = b.assigned_type || "", tId = b.assigned_to || "";
+      if (tId && tId.includes(":")) { [tType, tId] = tId.split(":"); }
+      if (!tId) {
+        const { results: members } = await env.DB.prepare("SELECT * FROM group_members WHERE group_id = ?").bind(task.group_id).all();
+        const alt = (members || []).find(m => m.member_id !== task.assigned_to);
+        if (alt) { tType = alt.member_type; tId = alt.member_id; }
+        else {
+          const group = await env.DB.prepare("SELECT * FROM groups WHERE id = ?").bind(task.group_id).first();
+          if (group && group.leader_id !== task.assigned_to) { tType = group.leader_type; tId = group.leader_id; }
+        }
+      }
+      if (!tId) return json({ error: "لا يوجد عامل آخر متاح في الجروب" }, 400);
+      if (!tType) tType = "muse";
+      await env.DB.prepare("UPDATE tasks SET assigned_to=?, assigned_type=?, status='pending', lease_until='', retry_count=0, updated_at=? WHERE id=?")
+        .bind(tId, tType, nowIso(), taskId).run();
+      await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, task_id, created_at) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(uid("msg"), task.group_id, "system", "إعادة إسناد", `↪️ أعيد إسناد المهمة «${task.title}» إلى ${tId}.`, "[]", taskId, nowIso()).run();
+      if (tType === "gemini") await runGeminiTask(env, ctx, task.group_id, taskId, task.input_text, "advisor");
+      else await wakeAgent(env, tId, taskId, task.title || "Reassigned task");
+      return json({ ok: true, assigned_to: tId, assigned_type: tType });
     }
 
     return json({ error: "not_found" }, 404);

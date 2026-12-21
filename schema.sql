@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS gemini_keys (
   model_map_json TEXT NOT NULL DEFAULT '{"voice":"gemini-helium","advisor":"gemini-helium","vision":"gemini-helium","image_gen":"gemini-2.5-flash-image","video_gen":"gemini-omni-1.2-flash","leader":"gemini-helium"}',
   status TEXT NOT NULL DEFAULT 'active',
   last_error TEXT DEFAULT '',
+  requests_today INTEGER NOT NULL DEFAULT 0,
+  est_tokens_today INTEGER NOT NULL DEFAULT 0,
+  last_reset_date TEXT DEFAULT '',
   created_at TEXT NOT NULL
 );
 
@@ -57,6 +60,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   result_md TEXT DEFAULT '',
   output_files_json TEXT DEFAULT '[]',
   lease_until TEXT DEFAULT '',
+  priority INTEGER NOT NULL DEFAULT 2,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  max_retries INTEGER NOT NULL DEFAULT 2,
   idempotency_key TEXT DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -76,6 +82,17 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_tasks_assigned_status ON tasks(assigned_to, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_group ON tasks(group_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_group ON messages(group_id, created_at);
+
+CREATE TABLE IF NOT EXISTS blueprints (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  steps_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_blueprints_group ON blueprints(group_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_tasks_priority ON tasks(assigned_to, status, priority, created_at);
 
 CREATE TABLE IF NOT EXISTS media_files (
   key TEXT PRIMARY KEY,
