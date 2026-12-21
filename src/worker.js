@@ -1,4 +1,4 @@
-import { APP_HTML, MANIFEST_JSON, SW_JS, ICON_SVG } from "./ui.js";
+import { APP_HTML, MANIFEST_JSON, SW_JS, ICON_SVG, ICON_512_PNG_B64, ICON_192_PNG_B64 } from "./ui.js";
 import { ROLE_PROMPTS, PROMPT_LIBRARY } from "./prompts.js";
 
 const json = (data, status = 200, extraHeaders = {}) =>
@@ -301,6 +301,23 @@ export default {
     if (method === "GET" && path === "/manifest.json") return new Response(MANIFEST_JSON, { headers: { "Content-Type": "application/manifest+json" } });
     if (method === "GET" && path === "/sw.js") return new Response(SW_JS, { headers: { "Content-Type": "application/javascript" } });
     if (method === "GET" && path === "/icon.svg") return new Response(ICON_SVG, { headers: { "Content-Type": "image/svg+xml" } });
+    if (method === "GET" && (path === "/icon-512.png" || path === "/icon-192.png")) {
+      const b64 = path === "/icon-512.png" ? ICON_512_PNG_B64 : ICON_192_PNG_B64;
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      return new Response(bytes, { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } });
+    }
+    if (method === "GET" && path === "/.well-known/assetlinks.json") {
+      const fingerprints = String(env.ANDROID_SHA256_FINGERPRINT || "")
+        .split(",").map((f) => f.trim()).filter(Boolean);
+      return new Response(JSON.stringify([{
+        relation: ["delegate_permission/common.handle_all_urls"],
+        target: {
+          namespace: "android_app",
+          package_name: "com.musesquad.hub",
+          sha256_cert_fingerprints: fingerprints
+        }
+      }]), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" } });
+    }
 
     // 1. PUBLIC ZERO-TOKEN PING (for Muse Hooks — no secrets, no task content)
     const pingMatch = path.match(/^\/ping\/([a-zA-Z0-9_-]+)$/);

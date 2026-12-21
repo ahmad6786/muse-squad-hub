@@ -955,7 +955,7 @@ async function renderPushStatus() {
   const el = document.getElementById('push-status');
   if (!el) return;
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    el.textContent = 'إشعارات Push مش بتشتغل جوه نسخة الـAPK لأنها غلاف WebView، وWebView أندرويد ما بيدعمش Push أصلًا. الحل: انسخ رابط البرنامج بالزرار اللي فوق وافتحه في Chrome، وثبّت البرنامج من قائمة Chrome (تثبيت التطبيق / إضافة إلى الشاشة الرئيسية)، وبعدين افتح النسخة المثبتة وفعّل الإشعارات من الإعدادات هناك.';
+    el.textContent = 'الإشعارات بتشتغل من الـAPK الجديد (TWA) ومن Chrome. دوس زرار التفعيل واسمح بالإشعارات، وهتوصلك في الخلفية حتى والبرنامج مقفول.';
     return;
   }
   try {
@@ -970,7 +970,7 @@ async function renderPushStatus() {
 }
 async function enablePush() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    return toast('الإشعارات مش بتشتغل جوه الـAPK، افتح رابط البرنامج في Chrome وثبّته منه وفعّلها هناك');
+    return toast('المتصفح ده مش بيدعم إشعارات Push، افتح البرنامج من الـAPK الجديد أو من Chrome وفعّلها من هناك');
   }
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') { renderPushStatus(); return toast('لازم تسمح بالإشعارات الأول'); }

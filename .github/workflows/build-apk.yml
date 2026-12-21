@@ -1,10 +1,10 @@
-name: Build Muse Squad Hub Android APK
+name: Build Muse Squad Hub Android APK (TWA)
 
 on:
   workflow_dispatch:
     inputs:
       app_url:
-        description: 'Your live Cloudflare Workers URL (e.g. https://muse-squad-hub.yourname.workers.dev)'
+        description: 'Your live Cloudflare Workers URL'
         required: true
         type: string
         default: 'https://muse-squad-hub.ahmaddergham17.workers.dev'
@@ -30,74 +30,93 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
-      - name: Initialize Capacitor Android Wrapper
+          java-version: 17
+      - name: Install Bubblewrap
+        run: npm install -g @bubblewrap/cli
+      - name: Configure Bubblewrap JDK and Android SDK paths
         run: |
-          mkdir -p apk-build/www && cd apk-build
-          echo "<h1>Loading Muse Squad Hub...</h1>" > www/index.html
-          npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android
-          cat << JSON > capacitor.config.json
+          mkdir -p ~/.bubblewrap
+          cat > ~/.bubblewrap/config.json <<JSON
           {
-            "appId": "com.musesquad.hub",
-            "appName": "Muse Squad Hub",
-            "webDir": "www",
-            "server": {
-              "url": "${{ github.event.inputs.app_url }}",
-              "cleartext": false
-            }
+            "jdkPath": "$JAVA_HOME",
+            "androidSdkPath": "$ANDROID_HOME"
           }
           JSON
-          npx cap add android
-      - name: Configure release signing and version
+          cat ~/.bubblewrap/config.json
+          bubblewrap --version || true
+      - name: Prepare TWA manifest and signing key
         env:
           KS_B64: ${{ secrets.KS_B64 }}
+          APP_URL: ${{ github.event.inputs.app_url }}
           VERSION_NAME: ${{ github.event.inputs.version_name }}
           VERSION_CODE: ${{ github.event.inputs.version_code }}
         run: |
           if [ -z "$KS_B64" ]; then echo "KS_B64 secret is missing"; exit 1; fi
-          echo "$KS_B64" | base64 -d > apk-build/android/release.p12
-          python3 - <<'PY'
-          import os, re, pathlib
-          p = pathlib.Path('apk-build/android/app/build.gradle')
-          s = p.read_text()
-          s = re.sub(r'versionCode\s+\d+', 'versionCode ' + os.environ['VERSION_CODE'], s, count=1)
-          s = re.sub(r'versionName\s+"[^"]*"', 'versionName "' + os.environ['VERSION_NAME'] + '"', s, count=1)
-          signing = '''
-              signingConfigs {
-                  release {
-                      storeFile file('../release.p12')
-                      storePassword System.getenv('KS_STORE_PASS')
-                      keyAlias System.getenv('KS_KEY_ALIAS')
-                      keyPassword System.getenv('KS_KEY_PASS')
-                      storeType 'PKCS12'
-                  }
-              }
-          '''
-          s = s.replace('    buildTypes {', signing + '    buildTypes {', 1)
-          s = s.replace('''        release {
-                  minifyEnabled false''', '''        release {
-                  signingConfig signingConfigs.release
-                  minifyEnabled false''', 1)
-          p.write_text(s)
-          print('patched build.gradle')
-          PY
-          grep -n "versionCode\|versionName\|signingConfig" apk-build/android/app/build.gradle
-      - name: Build Release APK
+          mkdir -p twa-build && cd twa-build
+          echo "$KS_B64" | base64 -d > release.p12
+          HOST=$(python3 -c "import os,urllib.parse; print(urllib.parse.urlparse(os.environ['APP_URL']).hostname)")
+          cat > twa-manifest.json <<JSON
+          {
+            "packageId": "com.musesquad.hub",
+            "host": "$HOST",
+            "name": "Muse Squad Hub",
+            "launcherName": "MuseHub",
+            "display": "standalone",
+            "themeColor": "#8B5CF6",
+            "themeColorDark": "#0e0e0e",
+            "navigationColor": "#0e0e0e",
+            "navigationColorDark": "#0e0e0e",
+            "navigationDividerColor": "#0e0e0e",
+            "navigationDividerColorDark": "#0e0e0e",
+            "backgroundColor": "#0e0e0e",
+            "enableNotifications": true,
+            "startUrl": "/",
+            "iconUrl": "$APP_URL/icon-512.png",
+            "maskableIconUrl": "$APP_URL/icon-512.png",
+            "splashScreenFadeOutDuration": 300,
+            "signingKey": {
+              "path": "./release.p12",
+              "alias": "musesquadhub"
+            },
+            "appVersionName": "$VERSION_NAME",
+            "appVersionCode": $VERSION_CODE,
+            "shortcuts": [],
+            "generatorApp": "bubblewrap-cli",
+            "webManifestUrl": "$APP_URL/manifest.json",
+            "fallbackType": "customtabs",
+            "features": {},
+            "alphaDependencies": { "enabled": false },
+            "enableSiteSettingsShortcut": true,
+            "isChromeOSOnly": false,
+            "isMetaQuest": false,
+            "fullScopeUrl": "$APP_URL/",
+            "minSdkVersion": 21,
+            "orientation": "portrait",
+            "fingerprints": [],
+            "additionalTrustedOrigins": [],
+            "retainedBundles": [],
+            "protocolHandlers": [],
+            "fileHandlers": [],
+            "launchHandlerClientMode": ""
+          }
+          JSON
+          cat twa-manifest.json
+      - name: Generate TWA Android project
+        working-directory: twa-build
+        run: bubblewrap update --skipVersionUpgrade
+      - name: Build signed TWA APK
+        working-directory: twa-build
         env:
-          KS_STORE_PASS: ${{ secrets.KS_STORE_PASS }}
-          KS_KEY_ALIAS: ${{ secrets.KS_KEY_ALIAS }}
-          KS_KEY_PASS: ${{ secrets.KS_KEY_PASS }}
-        run: |
-          cd apk-build/android
-          chmod +x gradlew
-          ./gradlew assembleRelease
+          BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.KS_STORE_PASS }}
+          BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.KS_KEY_PASS }}
+        run: bubblewrap build --skipPwaValidation
       - name: Verify signing certificate
         run: |
+          ls -lh twa-build/*.apk
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs apk-build/android/app/build/outputs/apk/release/app-release.apk | grep -i "SHA-256 digest"
+          "$APKSIGNER" verify --print-certs twa-build/app-release-signed.apk | grep -i "SHA-256 digest"
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: MuseSquadHub-APK
-          path: apk-build/android/app/build/outputs/apk/release/app-release.apk
+          path: twa-build/app-release-signed.apk
