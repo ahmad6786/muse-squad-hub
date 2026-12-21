@@ -102,6 +102,7 @@
     <div class="composer-row">
       <input type="file" id="file-input" style="display:none" onchange="handleFileUpload(event)" />
       <button class="icon-btn" title="إرفاق ملف/صورة/فيديو" onclick="document.getElementById('file-input').click()">📎</button>
+      <button class="icon-btn" title="إرفاق رابط Google Drive" onclick="attachDriveLink()">🔗</button>
       <button class="icon-btn" id="mic-btn" title="تسجيل فويس (تفريغ بـ Gemini)" onclick="toggleVoice()">🎤</button>
       <input id="msg-input" placeholder="اكتب أمرك للقائد أو للوكلاء المحددين..." style="margin:0;flex:1;" />
       <button class="icon-btn" style="background:var(--accent);border-color:var(--accent);" onclick="sendMessage()">➤</button>
@@ -149,6 +150,11 @@
     <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="clearPin()">مسح الكود المحفوظ من الجهاز</button>
     <div class="sub" id="pin-status" style="margin-top:8px;"></div>
     <div class="sub" style="margin-top:10px;">رابط السيرفر الحالي: <b id="base-url-text"></b></div>
+  </div>
+  <div class="card">
+    <div class="title">🗂️ تخزين الملفات (هجين D1 + Google Drive)</div>
+    <div class="sub" id="gdrive-status" style="margin-top:8px;line-height:1.7;">حالة ربط Google Drive: جاري الفحص...</div>
+    <div class="sub" style="margin-top:6px;line-height:1.7;">الملفات لحد 1.5 ميجابايت بتتحفظ في قاعدة البيانات، والأكبر لحد 25 ميجابايت بتروح Google Drive بتاعك، والأكبر من كده ارفعه على Drive والصق رابطه من زر 🔗 في الشات. خطوات التفعيل في ملف docs/GDRIVE-SETUP-AR.md في الريبو.</div>
   </div>
   <div class="card">
     <div class="title">📋 مكتبة البرومبتات الجاهزة للنسخ</div>
@@ -245,7 +251,7 @@
 <script>
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
-const state = { groups: [], agents: [], gemini: [], prompts: [], library: [], blueprints: [], appUrl: location.origin, activeGroup: null, selectedTargets: ['LEADER'], pendingMedia: [], mediaRecorder: null, audioChunks: [], priority: 2, lastFeedTasks: [], autoRefresh: false, autoTimer: null };
+const state = { groups: [], agents: [], gemini: [], prompts: [], library: [], blueprints: [], appUrl: location.origin, activeGroup: null, selectedTargets: ['LEADER'], pendingMedia: [], mediaRecorder: null, audioChunks: [], priority: 2, lastFeedTasks: [], autoRefresh: false, autoTimer: null, gdriveEnabled: false };
 
 function pinHeaders() {
   const p = localStorage.getItem('muse_hub_pin') || '';
@@ -343,9 +349,12 @@ async function loadAll() {
     renderGroups(); renderAccounts(); renderPrompts();
   }
   try {
-    const [g, a, gm, pr] = await Promise.all([
-      api('/api/groups'), api('/api/accounts/agents'), api('/api/accounts/gemini'), api('/api/prompts')
+    const [g, a, gm, pr, st] = await Promise.all([
+      api('/api/groups'), api('/api/accounts/agents'), api('/api/accounts/gemini'), api('/api/prompts'),
+      api('/api/settings/storage').catch(() => null)
     ]);
+    state.gdriveEnabled = Boolean(st && st.gdrive_enabled);
+    renderGdriveStatus();
     state.groups = g.groups || []; state.agents = a.accounts || []; state.gemini = gm.keys || []; state.prompts = pr.prompts || []; state.library = pr.library || []; state.appUrl = pr.app_url || location.origin;
     cacheSet('all', { groups: state.groups, agents: state.agents, gemini: state.gemini, prompts: state.prompts, library: state.library, appUrl: state.appUrl });
     renderGroups(); renderAccounts(); renderPrompts();
@@ -629,16 +638,48 @@ function renderFeed(data) {
   }).join('');
 }
 
+function renderGdriveStatus() {
+  const el = document.getElementById('gdrive-status');
+  if (!el) return;
+  el.textContent = state.gdriveEnabled
+    ? 'حالة ربط Google Drive: مفعّل ✅ الملفات الأكبر من 1.5 لحد 25 ميجابايت هتترفع على Drive بتاعك.'
+    : 'حالة ربط Google Drive: غير مفعّل ⚠️ الملفات الأكبر من 1.5 ميجابايت مش هتترفع مباشرة لحد ما تفعّله، أو الصق رابط Drive من زر 🔗.';
+}
+function driveDirectUrl(link) {
+  const s = String(link || '').trim();
+  let id = '';
+  const m1 = s.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  const m2 = s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  const m3 = s.match(/docs\.google\.com\/(?:document|spreadsheets|presentation)\/d\/([a-zA-Z0-9_-]+)/);
+  if (m1) id = m1[1];
+  else if (/drive\.google\.com|docs\.google\.com/.test(s) && m2) id = m2[1];
+  else if (m3) id = m3[1];
+  if (!id) return '';
+  return 'https://drive.google.com/uc?export=download&id=' + id;
+}
+function updateAttachPreview(label) {
+  const p = document.getElementById('attach-preview');
+  p.style.display = 'block';
+  p.textContent = `📎 مرفقات جاهزة (${state.pendingMedia.length}): ${label}`;
+}
+function attachDriveLink() {
+  const link = prompt('الصق رابط ملف Google Drive (لازم تكون مشاركته: أي حد معاه الرابط يقدر يشوفه)');
+  if (!link) return;
+  const direct = driveDirectUrl(link);
+  if (!direct) return toast('ده مش رابط Google Drive مفهوم، انسخ رابط الملف من Drive والصقه زي ما هو');
+  state.pendingMedia.push(direct);
+  updateAttachPreview('رابط Google Drive');
+  toast('اتضاف رابط Drive كمرفق ✓');
+}
 async function handleFileUpload(e) {
-  const file = e.target.files[0]; if (!file) return;
-  toast('جاري رفع الملف على R2...');
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  toast(file.size > 1.5 * 1024 * 1024 ? 'جاري رفع الملف على Google Drive...' : 'جاري رفع الملف...');
   const fd = new FormData(); fd.append('file', file);
   const res = await fetch('/api/media/upload', { method: 'POST', headers: pinHeaders(), body: fd });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) return toast(data.error || 'فشل الرفع');
   state.pendingMedia.push(data.url);
-  const p = document.getElementById('attach-preview');
-  p.style.display = 'block'; p.textContent = `📎 مرفقات جاهزة (${state.pendingMedia.length}): ${file.name}`;
+  updateAttachPreview(file.name + (data.storage === 'gdrive' ? ' (Google Drive)' : ''));
   toast('تم رفع الملف ✓');
 }
 

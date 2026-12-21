@@ -57,6 +57,22 @@ async function wakeAgent(env, accountId, taskId, title) {
 
 const normPriority = (v) => [1,2,3].includes(Number(v)) ? Number(v) : 2;
 
+// Hybrid media storage limits: small files stay in D1, larger ones go to
+// Google Drive through the owner's Apps Script Web App (no R2 / no card).
+const D1_MEDIA_MAX = Math.floor(1.5 * 1024 * 1024);
+const GDRIVE_MEDIA_MAX = 25 * 1024 * 1024;
+
+function bytesToBase64(buf) {
+  let bin = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < buf.length; i += CHUNK) {
+    bin += String.fromCharCode.apply(null, buf.subarray(i, i + CHUNK));
+  }
+  return btoa(bin);
+}
+
+const gdriveConfigured = (env) => Boolean(env.GDRIVE_SCRIPT_URL && env.GDRIVE_SCRIPT_SECRET);
+
 // Auto-retry / failover: reclaim expired in_progress leases.
 async function reclaimExpiredLeases(env, filter = {}) {
   const now = nowIso();
@@ -269,7 +285,18 @@ export default {
 
     if (method === "GET" && path === "/api/prompts") return json({ prompts: ROLE_PROMPTS, library: PROMPT_LIBRARY, app_url: url.origin });
 
-    // Upload media (Uses R2 if bound, otherwise free card-less D1 storage up to 1.5MB)
+    // Storage status for the settings screen (never exposes the secret/URL)
+    if (method === "GET" && path === "/api/settings/storage") {
+      return json({
+        gdrive_enabled: gdriveConfigured(env),
+        d1_max_mb: 1.5,
+        gdrive_max_mb: 25,
+        r2_bound: Boolean(env.MEDIA)
+      });
+    }
+
+    // Upload media (hybrid: <=1.5MB in D1, >1.5MB..25MB to Google Drive
+    // via Apps Script when configured, >25MB asks for a Drive link instead)
     if (method === "POST" && path === "/api/media/upload") {
       const fd = await req.formData();
       const file = fd.get("file");
@@ -281,15 +308,39 @@ export default {
         return json({ key, url: `${url.origin}/api/media/${key}`, storage: "r2" });
       }
       const buf = new Uint8Array(await file.arrayBuffer());
-      if (buf.byteLength > 1500000) {
-        return json({ error: "الحد الأقصى للملف بدون R2 هو 1.5 ميجابايت (للصور والأكواد والـ PDF)" }, 413);
+      if (buf.byteLength <= D1_MEDIA_MAX) {
+        const b64 = bytesToBase64(buf);
+        await env.DB.prepare("INSERT INTO media_files (key, content_type, data_b64, size_bytes, created_at) VALUES (?,?,?,?,?)")
+          .bind(key, ctype, b64, buf.byteLength, nowIso()).run();
+        return json({ key, url: `${url.origin}/api/media/${key}`, storage: "d1" });
       }
-      let bin = "";
-      for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
-      const b64 = btoa(bin);
-      await env.DB.prepare("INSERT INTO media_files (key, content_type, data_b64, size_bytes, created_at) VALUES (?,?,?,?,?)")
-        .bind(key, ctype, b64, buf.byteLength, nowIso()).run();
-      return json({ key, url: `${url.origin}/api/media/${key}`, storage: "d1" });
+      if (buf.byteLength > GDRIVE_MEDIA_MAX) {
+        return json({ error: "الملف أكبر من 25 ميجابايت. ارفعه على Google Drive بنفسك وبعدين الصق رابطه من زر «إرفاق رابط Drive» 🔗 في شريط الشات." }, 413);
+      }
+      if (!gdriveConfigured(env)) {
+        return json({ error: "الملف أكبر من 1.5 ميجابايت وربط Google Drive لسه مش مفعّل. فعّله من الإعدادات (GDRIVE_SCRIPT_URL وGDRIVE_SCRIPT_SECRET في Cloudflare) أو ارفع الملف على Google Drive والصق رابطه من زر «إرفاق رابط Drive» 🔗." }, 413);
+      }
+      let data;
+      try {
+        const res = await fetch(env.GDRIVE_SCRIPT_URL, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            secret: env.GDRIVE_SCRIPT_SECRET,
+            fileName: file.name,
+            contentType: ctype,
+            base64: bytesToBase64(buf)
+          })
+        });
+        data = await res.json().catch(() => null);
+        if (!res.ok || !data || data.error || !data.id || !data.downloadUrl) {
+          return json({ error: "فشل الرفع على Google Drive: " + (data?.error || ("HTTP " + res.status)) + ". اتأكد إن رابط الـ Web App والسر صح." }, 502);
+        }
+      } catch (e) {
+        return json({ error: "فشل الاتصال بـ Google Drive Apps Script: " + String(e.message || e) }, 502);
+      }
+      return json({ key: data.id, url: data.downloadUrl, viewUrl: data.viewUrl || "", storage: "gdrive" });
     }
 
     // Voice transcription via Gemini API (Egyptian Arabic)
