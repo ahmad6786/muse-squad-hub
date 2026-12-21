@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - name: Initialize Capacitor Android Wrapper
         run: |
           mkdir -p apk-build/www && cd apk-build
