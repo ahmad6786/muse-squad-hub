@@ -76,3 +76,11 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_tasks_assigned_status ON tasks(assigned_to, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_group ON tasks(group_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_group ON messages(group_id, created_at);
+
+CREATE TABLE IF NOT EXISTS media_files (
+  key TEXT PRIMARY KEY,
+  content_type TEXT NOT NULL,
+  data_b64 TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);

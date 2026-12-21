@@ -201,13 +201,21 @@ export default {
       return json({ ok: true });
     }
 
-    // 5. MEDIA R2 DOWNLOAD (Public/Signed path)
+    // 5. MEDIA DOWNLOAD (Uses R2 if bound, otherwise free card-less D1 storage)
     const mediaGet = path.match(/^\/api\/media\/(.+)$/);
     if (method === "GET" && mediaGet) {
-      if (!env.MEDIA) return json({ error: "R2 MEDIA bucket not bound" }, 500);
-      const obj = await env.MEDIA.get(mediaGet[1]);
-      if (!obj) return new Response("Not Found", { status: 404 });
-      return new Response(obj.body, { headers: { "Content-Type": obj.httpMetadata?.contentType || "application/octet-stream" } });
+      const key = mediaGet[1];
+      if (env.MEDIA) {
+        const obj = await env.MEDIA.get(key);
+        if (!obj) return new Response("Not Found", { status: 404 });
+        return new Response(obj.body, { headers: { "Content-Type": obj.httpMetadata?.contentType || "application/octet-stream" } });
+      }
+      const row = await env.DB.prepare("SELECT content_type, data_b64 FROM media_files WHERE key = ?").bind(key).first();
+      if (!row) return new Response("Not Found", { status: 404 });
+      const bin = atob(row.data_b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Response(bytes, { headers: { "Content-Type": row.content_type || "application/octet-stream" } });
     }
 
     // ---- ADMIN-PROTECTED DASHBOARD ROUTES ----
@@ -215,15 +223,27 @@ export default {
 
     if (method === "GET" && path === "/api/prompts") return json({ prompts: ROLE_PROMPTS });
 
-    // Upload media to R2
+    // Upload media (Uses R2 if bound, otherwise free card-less D1 storage up to 1.5MB)
     if (method === "POST" && path === "/api/media/upload") {
-      if (!env.MEDIA) return json({ error: "اربط R2 Bucket باسم MEDIA في Cloudflare" }, 500);
       const fd = await req.formData();
       const file = fd.get("file");
       if (!file) return json({ error: "no_file" }, 400);
       const key = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-      await env.MEDIA.put(key, file.stream(), { httpMetadata: { contentType: file.type || "application/octet-stream" } });
-      return json({ key, url: `${url.origin}/api/media/${key}` });
+      const ctype = file.type || "application/octet-stream";
+      if (env.MEDIA) {
+        await env.MEDIA.put(key, file.stream(), { httpMetadata: { contentType: ctype } });
+        return json({ key, url: `${url.origin}/api/media/${key}`, storage: "r2" });
+      }
+      const buf = new Uint8Array(await file.arrayBuffer());
+      if (buf.byteLength > 1500000) {
+        return json({ error: "الحد الأقصى للملف بدون R2 هو 1.5 ميجابايت (للصور والأكواد والـ PDF)" }, 413);
+      }
+      let bin = "";
+      for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+      const b64 = btoa(bin);
+      await env.DB.prepare("INSERT INTO media_files (key, content_type, data_b64, size_bytes, created_at) VALUES (?,?,?,?,?)")
+        .bind(key, ctype, b64, buf.byteLength, nowIso()).run();
+      return json({ key, url: `${url.origin}/api/media/${key}`, storage: "d1" });
     }
 
     // Voice transcription via Gemini API (Egyptian Arabic)

@@ -5,15 +5,14 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "muse-squad-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "6f3bfe43-7133-423e-a283-a10602f36736"
 
-[[r2_buckets]]
-binding = "MEDIA"
-bucket_name = "muse-squad-media"
+# R2 is OPTIONAL (removed by default so no credit card / PayPal is needed!).
+# File/image/code uploads automatically use Cloudflare D1 (free, no card required).
+# If you ever enable R2 later, uncomment below:
+# [[r2_buckets]]
+# binding = "MEDIA"
+# bucket_name = "muse-squad-media"
 
 [vars]
 APP_NAME = "Muse Squad Hub"
-# Set secrets in Cloudflare Dashboard -> Settings -> Variables & Secrets:
-# APP_ADMIN_PIN       (optional 4-8 digit PIN to protect your dashboard)
-# RESEND_API_KEY      (optional free Resend.com key to wake Instinct via Gmail Push)
-# RESEND_FROM_EMAIL   (e.g. onboarding@resend.dev or your verified domain)
