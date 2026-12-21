@@ -165,7 +165,8 @@
     <div class="title">🔔 إشعارات التطبيق</div>
     <div class="sub" style="margin-top:6px;line-height:1.7;">فعّل الإشعارات عشان يوصلك تنبيه على التليفون أول ما مهمة تخلص أو تفشل أو مهلتها تنتهي، حتى والتطبيق مقفول.</div>
     <button class="btn btn-primary" style="margin-top:10px;" onclick="enablePush()">🔔 تفعيل إشعارات التطبيق</button>
-    <div class="sub" id="push-status" style="margin-top:8px;"></div>
+    <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="copyText(location.origin);toast('اتنسخ رابط البرنامج، الصقه في Chrome ✓')">نسخ رابط البرنامج لفتحه في Chrome</button>
+    <div class="sub" id="push-status" style="margin-top:8px;line-height:1.7;"></div>
   </div>
   <div class="card">
     <div class="title">🗂️ تخزين الملفات (هجين D1 + Google Drive)</div>
@@ -954,7 +955,7 @@ async function renderPushStatus() {
   const el = document.getElementById('push-status');
   if (!el) return;
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    el.textContent = 'المتصفح ده مش بيدعم إشعارات Push.';
+    el.textContent = 'إشعارات Push مش بتشتغل جوه نسخة الـAPK لأنها غلاف WebView، وWebView أندرويد ما بيدعمش Push أصلًا. الحل: انسخ رابط البرنامج بالزرار اللي فوق وافتحه في Chrome، وثبّت البرنامج من قائمة Chrome (تثبيت التطبيق / إضافة إلى الشاشة الرئيسية)، وبعدين افتح النسخة المثبتة وفعّل الإشعارات من الإعدادات هناك.';
     return;
   }
   try {
@@ -969,7 +970,7 @@ async function renderPushStatus() {
 }
 async function enablePush() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    return toast('المتصفح ده مش بيدعم إشعارات Push');
+    return toast('الإشعارات مش بتشتغل جوه الـAPK، افتح رابط البرنامج في Chrome وثبّته منه وفعّلها هناك');
   }
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') { renderPushStatus(); return toast('لازم تسمح بالإشعارات الأول'); }
