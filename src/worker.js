@@ -727,20 +727,18 @@ function taskScopeMetadata(acc, groupRole, task = null) {
     execution_mode: sample?.execution_mode || "",
     reversible: Boolean(sample?.reversible),
     approved_sample_types: scope.approved_scope_types.filter(id => relevant.some(sample => sample.id === id)),
-    task_kind: scope.link_mode === "notify_only"
-      ? "notify_only"
-      : task?.pipeline_stage === "role_ack"
-        ? "role_ack"
-        : isSample
-          ? "permission_sample"
-          : isTest
-            ? "connection_check"
-            : "text_only_reply",
     execution_class: scope.link_mode === "notify_only"
       ? "notify_only"
       : isSample
         ? "permission_sample"
         : "text_only_reply",
+    task_kind: task?.pipeline_stage === "role_ack"
+      ? "role_ack"
+      : isSample
+        ? "permission_sample"
+        : isTest
+          ? "connection_check"
+          : "chat_task",
     side_effects_allowed: false,
     allowed_connector_actions: ["read_task", "post_reply", "report_waiting_approval", "report_failure"],
     requires_user_approval_for: ["external_accounts", "delete", "payment", "public_publish", "third_party_messages", "platform_permission_cards"],
@@ -1851,12 +1849,12 @@ export default {
       // explicitly sent) first, then ordinary work in priority order.
       const task = await env.DB.prepare("SELECT * FROM tasks WHERE assigned_to = ? AND status = 'pending' ORDER BY CASE COALESCE(pipeline_stage,'') WHEN 'connection_test' THEN 0 WHEN 'scope_sample' THEN 1 WHEN 'role_ack' THEN 2 WHEN 'permission_test_delegate' THEN 3 ELSE 4 END, priority ASC, created_at ASC LIMIT 1")
         .bind(accountId).first();
-      if (!task) return json({ task: null, link_mode: scope.link_mode, scope_status: scope.scope_status });
+      if (!task) return json({ task: null, link_mode: scope.link_mode, scope_status: scope.scope_status }, 200, { "Cache-Control": "no-store" });
 
       const leaseUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
       const upd = await env.DB.prepare("UPDATE tasks SET status = 'in_progress', lease_until = ?, claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'")
         .bind(leaseUntil, now, now, task.id).run();
-      if (!upd.meta.changes) return json({ task: null });
+      if (!upd.meta.changes) return json({ task: null }, 200, { "Cache-Control": "no-store" });
 
       const memPrefix = await groupMemoryPrefix(env, task.group_id);
       let groupRole = await groupRoleForTask(env, task, accountId);
@@ -1948,34 +1946,52 @@ export default {
       }
 
       const body = await req.json().catch(() => ({}));
+      const pickText = (...vals) => {
+        for (const v of vals) {
+          if (typeof v === "string" && v.trim()) return v.trim();
+        }
+        return "";
+      };
+      const resolvedResultMd = pickText(
+        body.result_md,
+        body.result,
+        body.reply,
+        body.response,
+        body.message,
+        body.text,
+        body.content,
+        body.content_md,
+        body.output_md,
+        body.output
+      );
       const now = nowIso();
       if (isRoleAckTask(task)) {
         if (task.status !== "done") {
           await env.DB.prepare(`UPDATE tasks SET status = 'done', result_md = ?, output_files_json = ?, lease_until = '', waiting_approval_at = '', waiting_reason = '', duration_ms = ${DURATION_SQL}, updated_at = ? WHERE id = ?`)
-            .bind(body.result_md || "✅ استلمت الدور", JSON.stringify(body.output_files || []), now, now, taskId).run();
+            .bind(resolvedResultMd || "✅ استلمت الدور", JSON.stringify(body.output_files || []), now, now, taskId).run();
         }
-        await finishRoleAck(env, task, true, body.result_md || "✅ استلمت الدور");
+        await finishRoleAck(env, task, true, resolvedResultMd || "✅ استلمت الدور");
         return json({ ok: true, role_ack: true });
       }
       if (isConnectionTestTask(task)) {
         if (task.status !== "done") {
           await env.DB.prepare(`UPDATE tasks SET status = 'done', result_md = ?, output_files_json = ?, duration_ms = ${DURATION_SQL}, updated_at = ? WHERE id = ?`)
-            .bind(body.result_md || "", JSON.stringify(body.output_files || []), now, now, taskId).run();
+            .bind(resolvedResultMd || "", JSON.stringify(body.output_files || []), now, now, taskId).run();
         }
-        await finishAgentConnectionTest(env, task, true, body.result_md || "تم");
+        await finishAgentConnectionTest(env, task, true, resolvedResultMd || "تم");
         return json({ ok: true, connection_test: true });
       }
       if (isScopeSampleTask(task)) {
         if (task.status !== "done") {
           await env.DB.prepare(`UPDATE tasks SET status = 'done', result_md = ?, output_files_json = ?, lease_until = '', waiting_approval_at = '', waiting_reason = '', duration_ms = ${DURATION_SQL}, updated_at = ? WHERE id = ?`)
-            .bind(body.result_md || "", JSON.stringify(body.output_files || []), now, now, taskId).run();
+            .bind(resolvedResultMd || "", JSON.stringify(body.output_files || []), now, now, taskId).run();
         }
         await refreshScopeTestDetail(env, task.assigned_to);
         return json({ ok: true, scope_sample: true, sample_id: String(task.idempotency_key || "") });
       }
       if (task.status === "done") return json({ ok: true, idempotent: true });
       await env.DB.prepare(`UPDATE tasks SET status = 'done', result_md = ?, output_files_json = ?, ${CLEAR_STALL_SQL}, duration_ms = ${DURATION_SQL}, updated_at = ? WHERE id = ?`)
-        .bind(body.result_md || "", JSON.stringify(body.output_files || []), now, now, taskId).run();
+        .bind(resolvedResultMd || "", JSON.stringify(body.output_files || []), now, now, taskId).run();
       // A real reply also proves send+receive if no test result yet.
       try {
         const ct = publicConnectionTest(await getConnectionTest(env, "agent", task.assigned_to));
@@ -1987,7 +2003,7 @@ export default {
       } catch { /* best-effort */ }
 
       await env.DB.prepare("INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, task_id, thread_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)")
-        .bind(uid("msg"), task.group_id, acc.provider, acc.label, body.result_md || "(تم التنفيذ)", JSON.stringify(body.output_files || []), taskId, task.thread_id || "", now).run();
+        .bind(uid("msg"), task.group_id, acc.provider, acc.label, resolvedResultMd || "(تم التنفيذ)", JSON.stringify(body.output_files || []), taskId, task.thread_id || "", now).run();
 
       pushLater(ctx, notifyTaskEvent(env, task, "done", `اكتملت المهمة: ${task.title}`));
 
@@ -2865,6 +2881,30 @@ export default {
     // Diff vs current roster decides who gets a prompt: added members and
     // role/job changes get the new role/job prompt; removed members get
     // the back-to-no-job prompt; unchanged members get nothing.
+    // Delete a group and all its messages, tasks, members, threads, blueprints, scheduled tasks, and role acks
+    const deleteGroupMatch = path.match(/^\/api\/groups\/([a-zA-Z0-9_-]+)$/);
+    if (method === "DELETE" && deleteGroupMatch) {
+      const gid = deleteGroupMatch[1];
+      const group = await env.DB.prepare("SELECT id, name FROM groups WHERE id = ?").bind(gid).first();
+      if (!group) return err("الجروب غير موجود", 404);
+      const cleanupTables = [
+        "DELETE FROM messages WHERE group_id = ?",
+        "DELETE FROM tasks WHERE group_id = ?",
+        "DELETE FROM group_members WHERE group_id = ?",
+        "DELETE FROM blueprints WHERE group_id = ?",
+        "DELETE FROM threads WHERE group_id = ?",
+        "DELETE FROM scheduled_tasks WHERE group_id = ?",
+        "DELETE FROM group_role_acks WHERE group_id = ?"
+      ];
+      for (const sql of cleanupTables) {
+        try {
+          await env.DB.prepare(sql).bind(gid).run();
+        } catch (_) {}
+      }
+      await env.DB.prepare("DELETE FROM groups WHERE id = ?").bind(gid).run();
+      return json({ ok: true, deleted_group_id: gid, name: group.name });
+    }
+
     const membersMatch = path.match(/^\/api\/groups\/([a-zA-Z0-9_-]+)\/members$/);
     if (method === "PATCH" && membersMatch) {
       await ensureGroupRoleSchema(env);
@@ -2996,10 +3036,18 @@ export default {
       const { results: tasks } = threadId !== null
         ? await env.DB.prepare("SELECT * FROM tasks WHERE group_id = ? AND thread_id = ? AND COALESCE(pipeline_stage,'') != 'role_ack' ORDER BY created_at DESC LIMIT 20").bind(gid, threadId).all()
         : await env.DB.prepare("SELECT * FROM tasks WHERE group_id = ? AND COALESCE(pipeline_stage,'') != 'role_ack' ORDER BY created_at DESC LIMIT 20").bind(gid).all();
+      const { results: agRows } = await env.DB.prepare("SELECT id, label FROM agent_accounts").all().catch(() => ({ results: [] }));
+      const { results: gmRows } = await env.DB.prepare("SELECT id, label FROM gemini_keys").all().catch(() => ({ results: [] }));
+      const { results: pvRows } = await env.DB.prepare("SELECT id, label FROM openai_providers").all().catch(() => ({ results: [] }));
+      const labelMap = new Map([
+        ...(agRows || []).map(r => [r.id, r.label]),
+        ...(gmRows || []).map(r => [r.id, r.label]),
+        ...(pvRows || []).map(r => [r.id, r.label])
+      ]);
       return json({
         messages: (messages || []).map(m => ({ ...m, is_starred: Number(m.is_starred || 0) })),
-        tasks: (tasks || []).map(t => ({ ...t, stall: stallInfo(t) }))
-      });
+        tasks: (tasks || []).map(t => ({ ...t, assigned_label: labelMap.get(t.assigned_to) || t.assigned_to, stall: stallInfo(t) }))
+      }, 200, { "Cache-Control": "no-store" });
     }
 
     // Send Message in Group (Supports Leader OR Direct Multi-Target e.g. 2 Workers OR Gemini)
@@ -3052,11 +3100,25 @@ export default {
 
       const createdTasks = [];
       for (const r of resolved) {
+        // Normalize target ID (strip accidental type: prefix & trim)
+        let targetId = String(r.tId || "").trim().replace(/^(muse|instinct|local_cli|claude_cloud|gemini|openai):/, "");
+        const targetType = String(r.tType || "").trim();
+        if (["muse", "instinct", "local_cli", "claude_cloud"].includes(targetType)) {
+          let accRow = await env.DB.prepare("SELECT id FROM agent_accounts WHERE id = ?").bind(targetId).first();
+          if (!accRow) {
+            // Fallback: if label was stored instead of id, resolve by exact label
+            accRow = await env.DB.prepare("SELECT id FROM agent_accounts WHERE label = ? LIMIT 1").bind(targetId).first();
+            if (accRow) targetId = accRow.id;
+          }
+          if (!accRow) {
+            return json({ error: `الحساب المكلّف (${targetId}) مش موجود في جدول الحسابات — عدّل تشكيلة الجروب واختار الحساب المتصل` }, 400);
+          }
+        }
         const tid = uid("task");
         await env.DB.prepare("INSERT INTO tasks (id, group_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, priority, compare_batch_id, thread_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(tid, gid, r.tId, r.tType, (taskText || "مهمة جديدة").slice(0, 60), taskText, JSON.stringify(b.media_urls || []), "pending", normPriority(b.priority), compareBatchId, threadId, now, now).run();
+          .bind(tid, gid, targetId, targetType, (taskText || "مهمة جديدة").slice(0, 60), taskText, JSON.stringify(b.media_urls || []), "pending", normPriority(b.priority), compareBatchId, threadId, now, now).run();
         createdTasks.push(tid);
-        await dispatchTask(env, ctx, gid, tid, b.text || "", r.capability, r.tType, r.tId, taskText || "New Task", redact);
+        await dispatchTask(env, ctx, gid, tid, b.text || "", r.capability, targetType, targetId, taskText || "New Task", redact);
       }
       return json({
         ok: true, tasks: createdTasks, compare_batch_id: compareBatchId || undefined,
@@ -3067,7 +3129,58 @@ export default {
     if (method === "GET" && path === "/api/tasks") {
       await reclaimExpiredLeases(env, {}, ctx);
       const { results } = await env.DB.prepare("SELECT * FROM tasks WHERE COALESCE(pipeline_stage,'') NOT IN ('connection_test','scope_sample','permission_test_delegate','role_ack') ORDER BY created_at DESC LIMIT 50").all();
-      return json({ tasks: (results || []).map(t => ({ ...t, stall: stallInfo(t) })) });
+      const { results: agRows } = await env.DB.prepare("SELECT id, label FROM agent_accounts").all().catch(() => ({ results: [] }));
+      const labelMap = new Map((agRows || []).map(r => [r.id, r.label]));
+      return json({ tasks: (results || []).map(t => ({ ...t, assigned_label: labelMap.get(t.assigned_to) || t.assigned_to, stall: stallInfo(t) })) }, 200, { "Cache-Control": "no-store" });
+    }
+
+    // Diagnose why a pending task wasn't picked up by an agent
+    const diagMatch = path.match(/^\/api\/tasks\/([a-zA-Z0-9_-]+)\/diagnose$/);
+    if (method === "GET" && diagMatch) {
+      const task = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(diagMatch[1]).first();
+      if (!task) return json({ error: "task_not_found" }, 404);
+      const acc = await env.DB.prepare("SELECT id, label, provider, link_mode, ping_version, last_ping_at, last_seen FROM agent_accounts WHERE id = ?").bind(task.assigned_to).first();
+      const { results: allAccs } = await env.DB.prepare("SELECT id, label, provider, last_ping_at, last_seen, link_mode FROM agent_accounts ORDER BY last_ping_at DESC").all();
+      const reasons = [];
+      if (!acc) {
+        reasons.push(`الحساب المكلّف (${task.assigned_to}) مش موجود في agent_accounts.`);
+      } else {
+        if (acc.link_mode === "notify_only") reasons.push(`الحساب «${acc.label}» على وضع «تنبيه فقط» فمش بيسحب المهام.`);
+        const rawPing = acc.last_ping_at || acc.last_seen || "";
+        const pingMs = rawPing ? Date.parse(/^\d{4}-\d{2}-\d{2} /.test(rawPing) ? rawPing.replace(" ", "T") + "Z" : rawPing) : NaN;
+        if (!rawPing || isNaN(pingMs)) {
+          reasons.push(`الحساب «${acc.label}» (${acc.id}) لسه ما بعتش أي ping للسيرفر.`);
+        } else {
+          const mins = Math.round((Date.now() - pingMs) / 60000);
+          if (mins >= 2) reasons.push(`آخر ping من «${acc.label}» (${acc.id}) كان من ${mins} دقيقة — الـHook غالبًا متوقف أو مربوط بحساب تاني.`);
+          else reasons.push(`الحساب «${acc.label}» (${acc.id}) متصل (آخر ping من أقل من دقيقتين). اتأكد إن الموصل والـHook في شات Muse بيضربوا على نفس الرقم بالظبط: ${acc.id}.`);
+        }
+      }
+      return json({
+        task_id: task.id,
+        status: task.status,
+        assigned_to: task.assigned_to,
+        assigned_type: task.assigned_type,
+        account: acc || null,
+        reasons,
+        accounts: (allAccs || []).map(a => ({ id: a.id, label: a.label, provider: a.provider, last_ping_at: a.last_ping_at, link_mode: a.link_mode }))
+      }, 200, { "Cache-Control": "no-store" });
+    }
+
+    // Reassign a pending/failed task directly to a chosen agent account & wake it
+    const reassignToMatch = path.match(/^\/api\/tasks\/([a-zA-Z0-9_-]+)\/reassign-to$/);
+    if (method === "POST" && reassignToMatch) {
+      const task = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(reassignToMatch[1]).first();
+      if (!task) return json({ error: "task_not_found" }, 404);
+      const b = await req.json().catch(() => ({}));
+      const targetId = String(b.account_id || "").trim();
+      const acc = await env.DB.prepare("SELECT * FROM agent_accounts WHERE id = ?").bind(targetId).first();
+      if (!acc) return json({ error: "الحساب المختار مش موجود" }, 404);
+      const now = nowIso();
+      await env.DB.prepare(`UPDATE tasks SET assigned_to = ?, assigned_type = ?, status = 'pending', lease_until = '', ${CLEAR_STALL_SQL}, updated_at = ? WHERE id = ?`)
+        .bind(acc.id, acc.provider, now, task.id).run();
+      await wakeAgent(env, acc.id, task.id, task.title || "Reassigned task");
+      return json({ ok: true, assigned_to: acc.id, assigned_label: acc.label });
     }
 
     // Job Blueprints

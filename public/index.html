@@ -45,15 +45,35 @@
   .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
   .view { display: none; }
   .view.active { display: block; }
-  /* Chat Workspace */
-  .chat-wrap { display: flex; flex-direction: column; gap: 10px; padding-bottom: 258px; }
-  .bubble { padding: 12px 14px; border-radius: 15px; max-width: 92%; line-height: 1.6; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
-  .bubble-user { background: var(--accent); color: #fff; align-self: flex-start; border-bottom-right-radius: 4px; }
-  .bubble-agent { background: var(--card); border: 1px solid var(--border); align-self: flex-end; width: 100%; }
-  .code-box { background: #09090c; border: 1px solid #2a2a35; border-radius: 10px; padding: 10px; margin: 8px 0; overflow-x: auto; font-family: ui-monospace, monospace; font-size: 12px; direction: ltr; text-align: left; position: relative; }
+  /* Chat Workspace (Clean Native-Style Chat) */
+  .chat-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+  .chat-header-main { flex: 1; min-width: 0; text-align: right; }
+  .chat-header-main .title { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat-header-main .sub { font-size: 11px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat-tasks-strip { margin-bottom: 8px; }
+  .chat-tasks-strip summary { list-style: none; cursor: pointer; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 7px 11px; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .chat-tasks-strip summary::-webkit-details-marker { display: none; }
+  .chat-wrap { display: flex; flex-direction: column; gap: 8px; padding-bottom: 96px; }
+  .bubble { padding: 9px 13px; border-radius: 16px; line-height: 1.5; font-size: 14px; white-space: pre-wrap; word-break: break-word; width: fit-content; }
+  .bubble-user { background: var(--accent); color: #fff; align-self: flex-start; max-width: 82%; border-bottom-right-radius: 4px; }
+  .bubble-agent { background: var(--card); border: 1px solid var(--border); align-self: flex-end; max-width: 88%; min-width: 120px; border-bottom-left-radius: 4px; }
+  .bubble-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 3px; }
+  .bubble-who { font-size: 11px; opacity: .72; font-weight: 700; }
+  .bubble-icons { display: inline-flex; gap: 4px; align-items: center; }
+  .bubble-ic { background: transparent; border: none; color: var(--muted); font-size: 13px; padding: 2px 4px; border-radius: 6px; cursor: pointer; line-height: 1; }
+  .bubble-ic.starred { color: #fbbf24; }
+  .bubble-user .bubble-ic { color: rgba(255,255,255,0.85); }
+  .code-box { background: #09090c; border: 1px solid #2a2a35; border-radius: 10px; padding: 10px; margin: 8px 0; overflow-x: auto; font-family: ui-monospace, monospace; font-size: 12px; direction: ltr; text-align: left; position: relative; max-width: 100%; }
   .copy-mini { position: absolute; top: 6px; right: 6px; background: #272732; color: #fff; border: none; border-radius: 6px; padding: 3px 8px; font-size: 11px; cursor: pointer; }
-  .composer { position: fixed; bottom: 68px; left: 0; right: 0; background: #121216; border-top: 1px solid var(--border); padding: 10px 12px; z-index: 28; }
-  .composer-row { display: flex; gap: 8px; align-items: center; max-width: 720px; margin: 0 auto; }
+  .composer { position: fixed; bottom: 68px; left: 0; right: 0; background: rgba(18,18,22,0.96); backdrop-filter: blur(12px); border-top: 1px solid var(--border); padding: 8px 10px; z-index: 28; }
+  .composer-active-bar { display: none; flex-wrap: wrap; gap: 5px; max-width: 720px; margin: 0 auto 6px; align-items: center; }
+  .composer-active-bar.show { display: flex; }
+  .composer-row { display: flex; gap: 7px; align-items: flex-end; max-width: 720px; margin: 0 auto; }
+  .composer-row textarea { margin: 0; flex: 1; min-height: 42px; max-height: 110px; resize: none; padding: 10px 12px; border-radius: 20px; line-height: 1.4; }
+  .drawer-sec { font-size: 12px; font-weight: 800; color: var(--muted); margin: 14px 0 6px; }
+  .drawer-sec:first-of-type { margin-top: 6px; }
+  .drawer-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .drawer-grid .btn { width: 100%; justify-content: flex-start; min-height: 42px; }
   .icon-btn { width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--border); background: #1b1b22; color: var(--text); font-size: 18px; display: flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; }
   .icon-btn.rec { background: var(--red); border-color: var(--red); animation: pulse 1s infinite; }
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.55} }
@@ -214,64 +234,130 @@
 
 <!-- VIEW 1B: GROUP CHAT WORKSPACE -->
 <div id="view-chat" class="view container">
-  <div class="card-row" style="margin-bottom:10px;">
-    <button class="btn btn-sec btn-sm" onclick="switchTab('groups')">← رجوع</button>
-    <div style="text-align:center;">
+  <div class="chat-header">
+    <button class="icon-btn" title="رجوع للجروبات" aria-label="رجوع" onclick="switchTab('groups')">←</button>
+    <div class="chat-header-main">
       <div id="chat-title" class="title"></div>
       <div id="chat-sub" class="sub"></div>
     </div>
-    <span style="display:flex;gap:6px;"><button class="btn btn-sec btn-sm" id="auto-refresh-btn" onclick="toggleAutoRefresh()">تحديث تلقائي كل 15 ثانية</button><button class="btn btn-sec btn-sm" onclick="loadGroupFeed()">تحديث</button></span>
+    <button class="icon-btn" title="تحديث الشات" aria-label="تحديث" onclick="loadGroupFeed()">🔄</button>
+    <button class="icon-btn" title="أدوات وإعدادات الجروب" aria-label="أدوات الجروب" onclick="openChatMenu()">⋮</button>
   </div>
-  <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
-    <button class="btn btn-sec btn-sm" onclick="openMemoryModal()">📌 ذاكرة الجروب</button>
-    <button class="btn btn-sec btn-sm" onclick="openGroupModal(state.activeGroup && state.activeGroup.id)">👥 الأدوار والوظائف</button>
-    <span class="chip" id="pipeline-chip" title="مراجعة تلقائية وإصلاح تلقائي بعد كل مهمة" onclick="togglePipeline()">🔁 سلسلة مراجعة وإصلاح تلقائي</span>
-    <span class="sub" style="align-self:center;" title="أقصى عدد محاولات إصلاح تلقائي (Loop Guard)">🔂 حد الإصلاح</span>
-    <input class="loops-input" id="max-auto-loops" type="number" min="1" max="5" step="1" value="2" title="max_auto_loops من 1 لـ5" onchange="saveMaxAutoLoops()" />
-    <button class="btn btn-sec btn-sm" id="starred-filter-btn" onclick="toggleStarredFilter()">⭐ المفضلة</button>
-    <button class="btn btn-sec btn-sm" onclick="openScheduledModal()">⏰ المهام المجدولة</button>
-    <button class="btn btn-sec btn-sm" onclick="openGithubPicker()">📂 ملفات GitHub</button>
-    <button class="btn btn-sec btn-sm" onclick="exportChat('md')">📄 تصدير الجلسة MD</button>
-    <button class="btn btn-sec btn-sm" onclick="exportChat('html')">📄 تصدير HTML</button>
-    <button class="btn btn-danger btn-sm" onclick="clearQueue()">🛑 إيقاف المعلّق</button>
-  </div>
-  <div class="scroll-row" id="threads-bar" style="margin-bottom:10px;"></div>
-  <div class="chips" id="chat-members" style="margin-bottom:10px;"></div>
-  <div class="chips" id="blueprints-bar" style="margin-bottom:10px;"></div>
-  <div class="chips" id="target-chips" style="margin-bottom:10px;"></div>
+
   <div id="chat-tasks"></div>
   <div id="compare-cards"></div>
   <div id="chat-messages" class="chat-wrap"></div>
 
   <div class="composer">
     <div id="attach-preview" class="sub" style="max-width:720px;margin:0 auto 6px;display:none;"></div>
-    <div class="scroll-row" id="slash-bar" style="max-width:720px;margin:0 auto 8px;">
-      <span class="chip" onclick="slashCmd('fix')">/fix إصلاح</span>
-      <span class="chip" onclick="slashCmd('review')">/review مراجعة</span>
-      <span class="chip" onclick="slashCmd('plan')">/plan خطة</span>
-      <span class="chip" onclick="slashCmd('translate')">/translate ترجمة</span>
-      <span class="chip" onclick="slashCmd('compare')">/compare مقارنة</span>
+    <div id="composer-active-bar" class="composer-active-bar"></div>
+    <div class="composer-row">
+      <input type="file" id="file-input" style="display:none" onchange="handleFileUpload(event)" />
+      <button class="icon-btn" title="أدوات الرسالة والمرفقات" aria-label="أدوات الرسالة" onclick="openComposerTools()">➕</button>
+      <textarea id="msg-input" rows="1" placeholder="اكتب رسالتك..." oninput="autoGrowInput(this)"></textarea>
+      <button class="icon-btn" id="mic-btn" title="تسجيل فويس" aria-label="فويس" onclick="toggleVoice()">🎤</button>
+      <button class="icon-btn" style="background:var(--accent);border-color:var(--accent);" title="إرسال" aria-label="إرسال" onclick="sendMessage()">➤</button>
     </div>
-    <div class="chips" id="priority-chips" style="max-width:720px;margin:0 auto 8px;">
+  </div>
+</div>
+
+<!-- MODAL: GROUP CHAT MENU (⋮) -->
+<div id="modal-chat-menu" class="modal-bg" onclick="if(event.target===this)closeModals()">
+  <div class="modal">
+    <div class="card-row">
+      <div class="title">⚙️ أدوات الجروب</div>
+      <button class="btn btn-sec btn-sm" onclick="closeModals()">✕</button>
+    </div>
+
+    <div class="drawer-sec">👥 أعضاء الجروب وحالة الربط</div>
+    <div class="chips" id="chat-members"></div>
+
+    <div class="drawer-sec">🧵 المحادثات الفرعية (Threads)</div>
+    <div class="scroll-row" id="threads-bar"></div>
+
+    <div class="drawer-sec">📌 السياق والإدارة</div>
+    <div class="drawer-grid">
+      <button class="btn btn-sec btn-sm" onclick="closeModals();openMemoryModal()">📌 ذاكرة الجروب</button>
+      <button class="btn btn-sec btn-sm" onclick="closeModals();openGroupModal(state.activeGroup && state.activeGroup.id)">👥 الأدوار والوظائف</button>
+      <button class="btn btn-sec btn-sm" id="starred-filter-btn" onclick="closeModals();toggleStarredFilter()">⭐ المفضلة</button>
+      <button class="btn btn-sec btn-sm" onclick="closeModals();openScheduledModal()">⏰ المهام المجدولة</button>
+      <button class="btn btn-sec btn-sm" onclick="closeModals();openGithubPicker()">📂 ملفات GitHub</button>
+      <button class="btn btn-sec btn-sm" id="auto-refresh-btn" onclick="toggleAutoRefresh()">🔄 تحديث تلقائي 15ث</button>
+    </div>
+
+    <div class="drawer-sec">🔁 سلسلة المراجعة والإصلاح التلقائي</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <span class="chip" id="pipeline-chip" onclick="togglePipeline()">🔁 سلسلة مراجعة وإصلاح</span>
+      <span class="sub">🔂 حد الإصلاح:</span>
+      <input class="loops-input" id="max-auto-loops" type="number" min="1" max="5" step="1" value="2" onchange="saveMaxAutoLoops()" />
+    </div>
+
+    <div class="drawer-sec">📄 التصدير والتحكم</div>
+    <div class="drawer-grid">
+      <button class="btn btn-sec btn-sm" onclick="closeModals();exportChat('md')">📄 تصدير MD</button>
+      <button class="btn btn-sec btn-sm" onclick="closeModals();exportChat('html')">📄 تصدير HTML</button>
+          <button class="btn btn-danger btn-sm" onclick="closeModals();deleteGroup(state.activeGroup && state.activeGroup.id)">🗑️ مسح الجروب</button>
+    </div>
+    <button class="btn btn-danger" style="width:100%;margin-top:8px;" onclick="closeModals();clearQueue()">🛑 إيقاف كل المهام المعلّقة</button>
+  </div>
+</div>
+
+<!-- MODAL: COMPOSER TOOLS (➕) -->
+<div id="modal-composer-tools" class="modal-bg" onclick="if(event.target===this)closeModals()">
+  <div class="modal">
+    <div class="card-row">
+      <div class="title">➕ أدوات وخيارات الرسالة</div>
+      <button class="btn btn-sec btn-sm" onclick="closeModals()">تم</button>
+    </div>
+
+    <div class="drawer-sec">🎯 توجيه الرسالة إلى</div>
+    <div class="chips" id="target-chips"></div>
+
+    <div class="drawer-sec">📎 المرفقات والكود</div>
+    <div class="drawer-grid">
+      <button class="btn btn-sec btn-sm" onclick="closeModals();document.getElementById('file-input').click()">📎 ملف أو صورة</button>
+      <button class="btn btn-sec btn-sm" onclick="closeModals();attachDriveLink()">🔗 رابط Google Drive</button>
+      <button class="btn btn-sec btn-sm" onclick="closeModals();openGithubPicker()">📂 ملفات GitHub</button>
+    </div>
+
+    <div class="drawer-sec">⚡ الأولوية والمقارنة</div>
+    <div class="chips" id="priority-chips">
       <span class="chip" data-pri="1" onclick="setPriority(1)">🔴 عاجل</span>
       <span class="chip on" data-pri="2" onclick="setPriority(2)">🟣 عادي</span>
       <span class="chip" data-pri="3" onclick="setPriority(3)">⚪ منخفض</span>
       <span class="chip" id="compare-chip" onclick="toggleCompare()">⚔️ مقارنة</span>
     </div>
-    <div class="scroll-row" id="output-style-bar" style="max-width:720px;margin:0 auto 8px;">
+
+    <div class="drawer-sec">🎨 أسلوب الرد والخصوصية</div>
+    <div class="chips" id="output-style-bar">
       <span class="chip" data-style="brief" onclick="setOutputStyle('brief')">⚡ مختصر</span>
       <span class="chip" data-style="detailed" onclick="setOutputStyle('detailed')">📝 مفصّل</span>
       <span class="chip" data-style="code" onclick="setOutputStyle('code')">💻 كود فقط</span>
-      <span class="chip on" id="redact-chip" title="إخفاء الأسرار تلقائيًا قبل الإرسال. إطفاؤه بيكون للرسالة دي بس" onclick="toggleRedact()">🔒 إخفاء الأسرار</span>
+      <span class="chip on" id="redact-chip" onclick="toggleRedact()">🔒 إخفاء الأسرار</span>
     </div>
-    <div class="composer-row">
-      <input type="file" id="file-input" style="display:none" onchange="handleFileUpload(event)" />
-      <button class="icon-btn" title="إرفاق ملف/صورة/فيديو" onclick="document.getElementById('file-input').click()">📎</button>
-      <button class="icon-btn" title="إرفاق رابط Google Drive" onclick="attachDriveLink()">🔗</button>
-      <button class="icon-btn" id="mic-btn" title="تسجيل فويس (تفريغ بـ Gemini)" onclick="toggleVoice()">🎤</button>
-      <textarea id="msg-input" rows="2" placeholder="اكتب أمرك للقائد أو للوكلاء المحددين..." style="margin:0;flex:1;resize:vertical;max-height:140px;"></textarea>
-      <button class="icon-btn" style="background:var(--accent);border-color:var(--accent);" onclick="sendMessage()">➤</button>
+
+    <div class="drawer-sec">⌨️ أوامر سريعة</div>
+    <div class="chips" id="slash-bar">
+      <span class="chip" onclick="closeModals();slashCmd('fix')">/fix إصلاح</span>
+      <span class="chip" onclick="closeModals();slashCmd('review')">/review مراجعة</span>
+      <span class="chip" onclick="closeModals();slashCmd('plan')">/plan خطة</span>
+      <span class="chip" onclick="closeModals();slashCmd('translate')">/translate ترجمة</span>
+      <span class="chip" onclick="closeModals();slashCmd('compare')">/compare مقارنة</span>
     </div>
+
+    <div class="drawer-sec">🧩 قوالب جاهزة (Blueprints)</div>
+    <div class="chips" id="blueprints-bar"></div>
+  </div>
+</div>
+
+<!-- MODAL: TASK DIAGNOSTIC -->
+<div id="modal-diagnose" class="modal-bg" onclick="if(event.target===this)closeModals()">
+  <div class="modal">
+    <div class="card-row">
+      <div class="title">🔍 تشخيص المهمة المعلّقة</div>
+      <button class="btn btn-sec btn-sm" onclick="closeModals()">✕</button>
+    </div>
+    <div id="diagnose-body" style="margin-top:10px;line-height:1.7;"></div>
   </div>
 </div>
 
@@ -736,6 +822,7 @@ function cacheGet(key) { try { const v = localStorage.getItem('muse_hub_cache_' 
 function setPriority(p) {
   state.priority = p;
   document.querySelectorAll('#priority-chips .chip').forEach(c => c.classList.toggle('on', Number(c.dataset.pri) === p));
+  renderComposerActiveBar();
 }
 function priorityBadge(t) {
   const p = Number(t.priority || 2);
@@ -1046,7 +1133,7 @@ function renderGroups() {
         <span class="pill pill-purple">${escapeHtml(g.category)}</span>
       </div>
       <div class="sub">👑 القائد: ${escapeHtml(leader ? leader.label : g.leader_id)} ${ackBadgeHtml(g.leader_ack)} · الأعضاء: ${(g.members||[]).length}${acks.length ? ` · ✅ استلم الدور: ${acked}${waiting ? ` · ⏳ مستني تأكيد: ${waiting}` : ''}` : ''}</div>
-      <button type="button" class="btn btn-sec btn-sm" style="margin-top:8px;" onclick="event.stopPropagation();openGroupModal('${g.id}')">👥 الأدوار والوظائف</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"><button type="button" class="btn btn-sec btn-sm" onclick="event.stopPropagation();openGroupModal('${g.id}')">👥 الأدوار والوظائف</button><button type="button" class="btn btn-danger btn-sm" onclick="event.stopPropagation();deleteGroup('${g.id}')">🗑️ مسح الجروب</button></div>
     </div>`;
   }).join('');
 }
@@ -1798,6 +1885,28 @@ async function createGroup() {
   closeModals(); toast(`تم إنشاء الجروب ✓ واتبعت برومبت الدور لكل عضو (${(data.role_acks || []).length}) — ✅ هتظهر جنب اللي يرد`); loadAll();
 }
 
+async function deleteGroup(groupId) {
+  if (!groupId) return;
+  const grp = (state.groups || []).find(g => g.id === groupId) || (state.activeGroup && state.activeGroup.id === groupId ? state.activeGroup : null);
+  const gName = grp ? grp.name : groupId;
+  if (!confirm(`متأكد إنك عايز تمسح جروب "${gName}" بكل رسايله ومهامه نهائيًا؟`)) return;
+  try {
+    await api('/api/groups/' + encodeURIComponent(groupId), { method: 'DELETE' });
+    if (state.activeGroup && state.activeGroup.id === groupId) {
+      state.activeGroup = null;
+      if (state.autoRefreshTimer) {
+        clearInterval(state.autoRefreshTimer);
+        state.autoRefreshTimer = null;
+      }
+      switchTab('groups');
+    }
+    toast('🗑️ تم مسح الجروب بنجاح');
+    await loadDashboard();
+  } catch (e) {
+    toast('تعذر مسح الجروب: ' + e.message);
+  }
+}
+
 async function openGroup(groupId) {
   state.activeGroup = state.groups.find(g => g.id === groupId);
   state.compareMode = false;
@@ -1815,7 +1924,7 @@ async function openGroup(groupId) {
   if (rdChip) rdChip.classList.add('on');
   document.getElementById('chat-title').textContent = state.activeGroup.name;
   document.getElementById('chat-sub').textContent = `1 Leader · ${(state.activeGroup.members||[]).length} Workers`;
-  renderTargetChips();
+  renderTargetChips(); renderComposerActiveBar();
   renderThreads();
   renderChatMembers();
   renderPipelineChip();
@@ -1842,7 +1951,7 @@ function toggleCompare() {
   state.compareMode = !state.compareMode;
   document.getElementById('compare-chip').classList.toggle('on', state.compareMode);
   state.selectedTargets = state.compareMode ? [] : ['LEADER'];
-  renderTargetChips();
+  renderTargetChips(); renderComposerActiveBar();
   toast(state.compareMode ? 'وضع المقارنة شغال: اختار حسابين بالظبط وابعت نفس الطلب' : 'اتقفل وضع المقارنة');
 }
 function toggleTarget(id) {
@@ -1861,7 +1970,7 @@ function toggleTarget(id) {
     else state.selectedTargets.push(id);
     if (!state.selectedTargets.length) state.selectedTargets = ['LEADER'];
   }
-  renderTargetChips();
+  renderTargetChips(); renderComposerActiveBar();
 }
 
 async function loadBlueprints() {
@@ -1926,18 +2035,33 @@ function renderFeed(data) {
   state.lastMessages = data.messages || [];
   renderCompareCards(data.tasks || []);
   const tasksEl = document.getElementById('chat-tasks');
-  const activeTasks = (data.tasks || []).slice(0, 4);
-  tasksEl.innerHTML = activeTasks.map(t => `
-    <div class="card" style="padding:10px 12px;margin-bottom:8px;">
-      <div class="card-row">
-        <span style="font-size:12px;font-weight:700;">${escapeHtml(t.assigned_to)}</span>
-        <span style="display:flex;gap:5px;">${priorityBadge(t)}${t.stall ? '<span class="pill pill-amber">⏸️ واقف</span>' : ''}<span class="pill ${t.status==='done'?'pill-green':t.status==='in_progress'?'pill-amber':'pill-gray'}">${t.status}</span></span>
-      </div>
-      <div class="sub">${escapeHtml(t.title)}</div>
-      ${stallHtml(t.stall)}
-      ${t.status==='failed' ? `<button class="btn btn-sec btn-sm" style="margin-top:8px;" onclick="reassignTask('${t.id}')">↪️ إعادة إسناد لعامل آخر</button>` : ''}
-    </div>
-  `).join('');
+  const activeTasks = (data.tasks || []).filter(t => t.status !== 'done').slice(0, 4);
+  if (!activeTasks.length) {
+    tasksEl.innerHTML = '';
+  } else {
+    const first = activeTasks[0];
+    const who = first.assigned_label || first.assigned_to;
+    tasksEl.innerHTML = `<details class="chat-tasks-strip">
+      <summary>
+        <span>⏳ ${activeTasks.length === 1 ? `مهمة جارية لـ ${escapeHtml(who)}` : `${activeTasks.length} مهام قيد التنفيذ/الانتظار`}</span>
+        <span class="pill ${first.status==='in_progress'?'pill-amber':'pill-gray'}">${escapeHtml(first.status)} ▾</span>
+      </summary>
+      <div style="margin-top:6px;">${activeTasks.map(t => `
+        <div class="card" style="padding:9px 11px;margin-bottom:6px;background:#111115;">
+          <div class="card-row">
+            <span style="font-size:12px;font-weight:700;">${escapeHtml(t.assigned_label || t.assigned_to)} <span style="opacity:.55;font-weight:400;">(${escapeHtml(t.assigned_to)})</span></span>
+            <span style="display:flex;gap:4px;">${priorityBadge(t)}${t.stall ? '<span class="pill pill-amber">⏸️ واقف</span>' : ''}<span class="pill ${t.status==='in_progress'?'pill-amber':'pill-gray'}">${t.status}</span></span>
+          </div>
+          <div class="sub">${escapeHtml(t.title)}</div>
+          ${stallHtml(t.stall)}
+          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+            ${t.status==='pending' ? `<button class="btn btn-sec btn-sm" onclick="diagnoseTask('${t.id}')">🔍 ليه معلّقة؟</button>` : ''}
+            ${t.status==='failed' ? `<button class="btn btn-sec btn-sm" onclick="reassignTask('${t.id}')">↪️ إعادة إسناد</button>` : ''}
+          </div>
+        </div>
+      `).join('')}</div>
+    </details>`;
+  }
 
   const compareTaskIds = new Set((data.tasks || []).filter(t => t.compare_batch_id).map(t => t.id));
   state.msgById = {};
@@ -1954,15 +2078,17 @@ function renderFeed(data) {
     const cleanContent = (m.content_md || '').replace(/\[REASSIGN:[a-zA-Z0-9_-]+\]/, '').trim();
     const starred = m.is_starred === true || m.is_starred === 1 || m.is_starred === '1';
     return `<div class="bubble ${m.sender_type==='user'?'bubble-user':'bubble-agent'}">
-      <div style="font-size:11px;opacity:.75;margin-bottom:4px;font-weight:700;">${escapeHtml(m.sender_label)}</div>
-      <div>${formatMd(cleanContent, { groupId: state.activeGroup ? state.activeGroup.id : null, messageId: m.id })}</div>${media}
-      <div class="msg-actions">
-        <button class="mini-btn ${starred ? 'starred' : ''}" title="المفضلة" onclick="toggleStar('${escapeHtml(m.id)}', this)">${starred ? '⭐' : '☆'} المفضلة</button>
-        ${m.sender_type !== 'user' ? `<button class="mini-btn" title="قراءة صوتية" onclick="speakMsg('${escapeHtml(m.id)}', this)">🔊 اسمع</button>` : ''}
-        ${lastUserTaskMsg && m.id === lastUserTaskMsg.id ? `<button class="mini-btn" onclick="editRerun('${escapeHtml(m.id)}')">✏️ تعديل وإعادة إرسال</button>` : ''}
+      <div class="bubble-head">
+        <span class="bubble-who">${escapeHtml(m.sender_label)}</span>
+        <span class="bubble-icons">
+          <button class="bubble-ic ${starred ? 'starred' : ''}" title="المفضلة" onclick="toggleStar('${escapeHtml(m.id)}', this)">${starred ? '⭐' : '☆'}</button>
+          ${m.sender_type !== 'user' ? `<button class="bubble-ic" title="قراءة صوتية" onclick="speakMsg('${escapeHtml(m.id)}', this)">🔊</button>` : ''}
+          ${lastUserTaskMsg && m.id === lastUserTaskMsg.id ? `<button class="bubble-ic" title="تعديل وإعادة إرسال" onclick="editRerun('${escapeHtml(m.id)}')">✏️</button>` : ''}
+        </span>
       </div>
-      ${reassign ? `<button class="btn btn-sec btn-sm" style="margin-top:8px;" onclick="reassignTask('${reassign[1]}')">↪️ إعادة إسناد لعامل آخر</button>` : ''}
-      ${extractCodeBlocks(cleanContent).length ? `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;"><button class="btn btn-sec btn-sm" onclick="downloadCodes('${m.id}')">📦 تحميل كل الأكواد</button><button class="btn btn-sec btn-sm" onclick="gistCodes('${m.id}')">رفع كـ GitHub Gist</button></div>` : ''}
+      <div>${formatMd(cleanContent, { groupId: state.activeGroup ? state.activeGroup.id : null, messageId: m.id })}</div>${media}
+      ${reassign ? `<button class="btn btn-sec btn-sm" style="margin-top:6px;" onclick="reassignTask('${reassign[1]}')">↪️ إعادة إسناد</button>` : ''}
+      ${extractCodeBlocks(cleanContent).length ? `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;"><button class="btn btn-sec btn-sm" onclick="downloadCodes('${m.id}')">📦 ZIP</button><button class="btn btn-sec btn-sm" onclick="gistCodes('${m.id}')">Gist</button></div>` : ''}
     </div>`;
   }).join('');
 }
@@ -2046,7 +2172,7 @@ async function sendMessage() {
   const directive = OUTPUT_STYLES[state.outputStyle] || '';
   const text = directive && rawText ? directive + '\n' + rawText : rawText;
   const redactOff = !state.redactSecrets;
-  input.value = '';
+  input.value = ''; input.style.height = 'auto';
   try {
     const payload = { text, targets: state.selectedTargets, media_urls: state.pendingMedia, priority: state.priority, compare: state.compareMode, thread_id: (state.activeThread && state.activeThread !== 'all' && state.activeThread !== 'main') ? state.activeThread : null };
     if (redactOff) payload.redact_secrets = false;
@@ -2737,12 +2863,14 @@ function setOutputStyle(style) {
   state.outputStyle = state.outputStyle === style ? null : style;
   document.querySelectorAll('#output-style-bar .chip[data-style]').forEach(c =>
     c.classList.toggle('on', c.dataset.style === state.outputStyle));
+  renderComposerActiveBar();
   if (state.outputStyle) toast('أسلوب الرد هيتطبق على رسالتك الجاية');
 }
 function toggleRedact() {
   state.redactSecrets = !state.redactSecrets;
   const chip = document.getElementById('redact-chip');
   if (chip) chip.classList.toggle('on', state.redactSecrets);
+  renderComposerActiveBar();
   toast(state.redactSecrets ? '🔒 إخفاء الأسرار مفعّل' : '⚠️ إخفاء الأسرار متعطّل للرسالة الجاية بس، وهيرجع مفعّل بعدها');
 }
 
@@ -3385,6 +3513,73 @@ function openVerifyFromSetup() {
   const card = document.getElementById('verify-owner-card');
   if (card) { card.open = true; card.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
   loadVerifyChallenges();
+}
+
+// ---- Clean Chat Drawers, Active-Options Strip & Pending-Task Diagnosis ----
+function openChatMenu() {
+  renderChatMembers();
+  renderThreads();
+  renderPipelineChip();
+  document.getElementById('modal-chat-menu').classList.add('open');
+}
+function openComposerTools() {
+  renderTargetChips();
+  renderBlueprints();
+  document.getElementById('modal-composer-tools').classList.add('open');
+}
+function autoGrowInput(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 110) + 'px';
+}
+function renderComposerActiveBar() {
+  const bar = document.getElementById('composer-active-bar');
+  if (!bar) return;
+  const pills = [];
+  if (state.selectedTargets.length && !(state.selectedTargets.length === 1 && state.selectedTargets[0] === 'LEADER')) {
+    const lbl = state.selectedTargets.map(t => t === 'AUTO' ? '🧠 تلقائي' : t.split(':').pop()).join(' + ');
+    pills.push(`<span class="pill pill-purple" onclick="openComposerTools()">🎯 ${escapeHtml(lbl)}</span>`);
+  }
+  if (state.priority === 1) pills.push('<span class="pill pill-amber" onclick="openComposerTools()">🔴 عاجل</span>');
+  else if (state.priority === 3) pills.push('<span class="pill pill-gray" onclick="openComposerTools()">⚪ منخفض</span>');
+  if (state.compareMode) pills.push('<span class="pill pill-purple" onclick="openComposerTools()">⚔️ مقارنة</span>');
+  if (state.outputStyle) {
+    const sm = { brief: '⚡ مختصر', detailed: '📝 مفصّل', code: '💻 كود فقط' };
+    pills.push(`<span class="pill pill-purple" onclick="openComposerTools()">${sm[state.outputStyle] || state.outputStyle}</span>`);
+  }
+  if (!state.redactSecrets) pills.push('<span class="pill pill-amber" onclick="openComposerTools()">🔓 بدون إخفاء أسرار</span>');
+  bar.innerHTML = pills.join('');
+  bar.classList.toggle('show', pills.length > 0);
+}
+async function diagnoseTask(taskId) {
+  document.getElementById('diagnose-body').innerHTML = '<div class="sub">جاري فحص المهمة...</div>';
+  document.getElementById('modal-diagnose').classList.add('open');
+  try {
+    const d = await api('/api/tasks/' + taskId + '/diagnose');
+    const reasonsHtml = (d.reasons || []).map(r => `<div style="margin-bottom:6px;">• ${escapeHtml(r)}</div>`).join('');
+    const accs = (d.accounts || []).map(a => {
+      const online = a.last_ping_at && (Date.now() - Date.parse(/^\d{4}-\d{2}-\d{2} /.test(a.last_ping_at) ? a.last_ping_at.replace(' ','T') + 'Z' : a.last_ping_at)) < 120000;
+      return `<div class="status-row">
+        <span><b>${escapeHtml(a.label)}</b> <span class="sub">(${escapeHtml(a.id)})</span> ${online ? '<span class="pill pill-green">متصل</span>' : '<span class="pill pill-gray">غير متصل</span>'}</span>
+        ${a.id !== d.assigned_to ? `<button class="btn btn-sec btn-sm" onclick="reassignTaskTo('${escapeHtml(taskId)}','${escapeHtml(a.id)}')">↪️ حوّلها هنا</button>` : '<span class="pill pill-purple">الحالي</span>'}
+      </div>`;
+    }).join('');
+    document.getElementById('diagnose-body').innerHTML = `
+      <div class="sub">رقم المهمة: <b>${escapeHtml(d.task_id)}</b> · المكلّف: <b>${escapeHtml(d.assigned_to)}</b></div>
+      <div class="card" style="background:#111115;margin-top:8px;">${reasonsHtml || 'لا توجد ملاحظات.'}</div>
+      <div class="drawer-sec">حسابات الوكلاء على السيرفر</div>
+      <div>${accs || '<div class="sub">مفيش حسابات.</div>'}</div>`;
+  } catch (e) {
+    document.getElementById('diagnose-body').innerHTML = '<div class="sub">فشل الفحص.</div>';
+  }
+}
+async function reassignTaskTo(taskId, accountId) {
+  const data = await api('/api/tasks/' + taskId + '/reassign-to', {
+    method: 'POST', body: JSON.stringify({ account_id: accountId })
+  });
+  closeModals();
+  toast('اتحوّلت المهمة إلى ' + (data.assigned_label || accountId) + ' وتم إيقاظه ✓');
+  await loadGroupFeed();
 }
 
 loadAll();
