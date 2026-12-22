@@ -54,7 +54,8 @@
   .chat-tasks-strip summary { list-style: none; cursor: pointer; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 7px 11px; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .chat-tasks-strip summary::-webkit-details-marker { display: none; }
   .chat-wrap { display: flex; flex-direction: column; gap: 8px; padding-bottom: 96px; }
-  .bubble { padding: 9px 13px; border-radius: 16px; line-height: 1.5; font-size: 14px; white-space: pre-wrap; word-break: break-word; width: fit-content; }
+  .bubble { padding: 9px 13px; border-radius: 16px; line-height: 1.5; font-size: 14px; white-space: normal; word-break: break-word; width: fit-content; }
+  .bubble-body { white-space: pre-wrap; margin: 0; }
   .bubble-user { background: var(--accent); color: #fff; align-self: flex-start; max-width: 82%; border-bottom-right-radius: 4px; }
   .bubble-agent { background: var(--card); border: 1px solid var(--border); align-self: flex-end; max-width: 88%; min-width: 120px; border-bottom-left-radius: 4px; }
   .bubble-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 3px; }
@@ -282,6 +283,56 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
   transform: scale(0.97);
 }
 
+
+/* ===== CHAT HEADER, TOAST & QUICK BAR TOUCH FIXES ===== */
+.toast { pointer-events: none !important; }
+.chat-header { position: relative; z-index: 12; }
+.chat-header .icon-btn { width: 44px; height: 44px; flex-shrink: 0; position: relative; z-index: 13; }
+.chat-quick-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 10px;
+  margin-bottom: 4px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.chat-quick-bar::-webkit-scrollbar { display: none; }
+.qpill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: #18181f;
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+.qpill > * { pointer-events: none; }
+.qpill:active { transform: scale(0.96); border-color: var(--accent); }
+.qpill-danger { border-color: rgba(239,68,68,.35); color: #fca5a5; }
+.bottom-nav button, .bottom-nav .nav-btn {
+  flex: 1 1 0;
+  height: 100%;
+  min-height: 54px;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.bottom-nav button > *, .bottom-nav .nav-btn > * { pointer-events: none; }
+
 </style>
 </head>
 <body>
@@ -313,6 +364,15 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
     </div>
     <button class="icon-btn" title="تحديث الشات" aria-label="تحديث" onclick="loadGroupFeed()">🔄</button>
     <button class="icon-btn" title="أدوات وإعدادات الجروب" aria-label="أدوات الجروب" onclick="openChatMenu()">⋮</button>
+  </div>
+
+    <div class="chat-quick-bar">
+    <button type="button" class="qpill" onclick="openGroupModal(state.activeGroup && state.activeGroup.id)">👥 الأدوار</button>
+    <button type="button" class="qpill" onclick="openMemoryModal()">📌 الذاكرة</button>
+    <button type="button" class="qpill" id="quick-starred-btn" onclick="toggleStarredFilter()">⭐ المفضلة</button>
+    <button type="button" class="qpill" onclick="openGithubPicker()">📂 GitHub</button>
+    <button type="button" class="qpill" onclick="openScheduledModal()">⏰ مجدولة</button>
+    <button type="button" class="qpill qpill-danger" onclick="clearQueue()">🛑 إيقاف المهام</button>
   </div>
 
   <div id="chat-tasks"></div>
@@ -1967,6 +2027,31 @@ async function createGroup() {
   closeModals(); toast(`تم إنشاء الجروب ✓ واتبعت برومبت الدور لكل عضو (${(data.role_acks || []).length}) — ✅ هتظهر جنب اللي يرد`); loadAll();
 }
 
+async function cancelTask(taskId) {
+  if (!taskId) return;
+  if (!confirm('متأكد إنك عايز تلغي المهمة دي؟')) return;
+  try {
+    await api('/api/tasks/' + encodeURIComponent(taskId) + '/cancel', { method: 'POST' });
+    toast('🛑 تم إلغاء المهمة');
+    if (state.activeGroup) await loadGroupFeed();
+    await loadTasks().catch(() => {});
+  } catch (e) {
+    toast('تعذر إلغاء المهمة: ' + e.message);
+  }
+}
+
+async function requeueTask(taskId) {
+  if (!taskId) return;
+  try {
+    await api('/api/tasks/' + encodeURIComponent(taskId) + '/requeue', { method: 'POST' });
+    toast('🔄 تم إعادة المهمة للطابور وإيقاظ الوكيل');
+    if (state.activeGroup) await loadGroupFeed();
+    await loadTasks().catch(() => {});
+  } catch (e) {
+    toast('تعذر إعادة الإرسال: ' + e.message);
+  }
+}
+
 async function deleteGroup(groupId) {
   if (!groupId) return;
   const grp = (state.groups || []).find(g => g.id === groupId) || (state.activeGroup && state.activeGroup.id === groupId ? state.activeGroup : null);
@@ -2117,7 +2202,7 @@ function renderFeed(data) {
   state.lastMessages = data.messages || [];
   renderCompareCards(data.tasks || []);
   const tasksEl = document.getElementById('chat-tasks');
-  const activeTasks = (data.tasks || []).filter(t => t.status !== 'done').slice(0, 4);
+  const activeTasks = (data.tasks || []).filter(t => t.status !== 'done' && t.status !== 'cancelled').slice(0, 4);
   if (!activeTasks.length) {
     tasksEl.innerHTML = '';
   } else {
@@ -2138,6 +2223,8 @@ function renderFeed(data) {
           ${stallHtml(t.stall)}
           <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
             ${t.status==='pending' ? `<button class="btn btn-sec btn-sm" onclick="diagnoseTask('${t.id}')">🔍 ليه معلّقة؟</button>` : ''}
+            ${t.status==='in_progress' ? `<button class="btn btn-sec btn-sm" onclick="requeueTask('${t.id}')">🔄 إعادة إرسال</button>` : ''}
+            ${(t.status==='pending' || t.status==='in_progress') ? `<button class="btn btn-danger btn-sm" onclick="cancelTask('${t.id}')">✖️ إلغاء المهمة</button>` : ''}
             ${t.status==='failed' ? `<button class="btn btn-sec btn-sm" onclick="reassignTask('${t.id}')">↪️ إعادة إسناد</button>` : ''}
           </div>
         </div>

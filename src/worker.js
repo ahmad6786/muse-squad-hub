@@ -1888,6 +1888,7 @@ export default {
           headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }
         });
       }
+      return new Response("not_found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
     }
 
     // Static PWA routes
@@ -1969,9 +1970,14 @@ export default {
       // explicitly sent) first, then ordinary work in priority order.
       const task = await env.DB.prepare("SELECT * FROM tasks WHERE assigned_to = ? AND status = 'pending' ORDER BY CASE COALESCE(pipeline_stage,'') WHEN 'connection_test' THEN 0 WHEN 'scope_sample' THEN 1 WHEN 'role_ack' THEN 2 WHEN 'permission_test_delegate' THEN 3 ELSE 4 END, priority ASC, created_at ASC LIMIT 1")
         .bind(accountId).first();
-      if (!task) return json({ task: null, link_mode: scope.link_mode, scope_status: scope.scope_status }, 200, { "Cache-Control": "no-store" });
+      if (!task) {
+        const { results: activeInProg } = await env.DB.prepare(
+          "SELECT id as task_id, title, status, created_at, lease_until, waiting_reason FROM tasks WHERE assigned_to = ? AND status = 'in_progress' ORDER BY created_at DESC LIMIT 5"
+        ).bind(accountId).all().catch(() => ({ results: [] }));
+        return json({ task: null, active_in_progress: activeInProg || [], link_mode: scope.link_mode, scope_status: scope.scope_status }, 200, { "Cache-Control": "no-store" });
+      }
 
-      const leaseUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      const leaseUntil = new Date(Date.now() + 3 * 60 * 1000).toISOString();
       const upd = await env.DB.prepare("UPDATE tasks SET status = 'in_progress', lease_until = ?, claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'")
         .bind(leaseUntil, now, now, task.id).run();
       if (!upd.meta.changes) return json({ task: null }, 200, { "Cache-Control": "no-store" });
@@ -3669,6 +3675,36 @@ export default {
     }
 
     // Kill switch: cancel all pending tasks in a group
+        // Cancel any single pending or in_progress task
+    const cancelTaskMatch = path.match(/^\/api\/tasks\/([a-zA-Z0-9_-]+)\/cancel$/);
+    if (method === "POST" && cancelTaskMatch) {
+      const taskId = cancelTaskMatch[1];
+      const task = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(taskId).first();
+      if (!task) return json({ error: "task_not_found" }, 404);
+      if (task.status === "done" || task.status === "cancelled") {
+        return json({ ok: true, already_final: true, status: task.status });
+      }
+      const now = nowIso();
+      await env.DB.prepare(
+        "UPDATE tasks SET status = 'cancelled', result_md = '🛑 تم إلغاء المهمة يدويًا', lease_until = '', waiting_approval_at = '', waiting_reason = '', updated_at = ? WHERE id = ?"
+      ).bind(now, taskId).run();
+      return json({ ok: true, task_id: taskId, status: "cancelled" });
+    }
+
+        // Requeue a stuck in_progress or failed task back to pending immediately
+    const requeueTaskMatch = path.match(/^\/api\/tasks\/([a-zA-Z0-9_-]+)\/requeue$/);
+    if (method === "POST" && requeueTaskMatch) {
+      const taskId = requeueTaskMatch[1];
+      const task = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(taskId).first();
+      if (!task) return json({ error: "task_not_found" }, 404);
+      const now = nowIso();
+      await env.DB.prepare(
+        "UPDATE tasks SET status = 'pending', lease_until = '', waiting_approval_at = '', waiting_reason = '', updated_at = ? WHERE id = ?"
+      ).bind(now, taskId).run();
+      await env.DB.prepare("UPDATE agent_accounts SET ping_version = ping_version + 1 WHERE id = ?").bind(task.assigned_to).run().catch(() => {});
+      return json({ ok: true, task_id: taskId, status: "pending" });
+    }
+
     const clearMatch = path.match(/^\/api\/groups\/([a-zA-Z0-9_-]+)\/clear-queue$/);
     if (method === "POST" && clearMatch) {
       const gid = clearMatch[1];
