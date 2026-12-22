@@ -1,13 +1,23 @@
 CREATE TABLE IF NOT EXISTS agent_accounts (
   id TEXT PRIMARY KEY,
-  provider TEXT NOT NULL CHECK (provider IN ('muse', 'instinct')),
+  provider TEXT NOT NULL CHECK (provider IN ('muse', 'instinct', 'local_cli', 'claude_cloud')),
   label TEXT NOT NULL,
-  role_template TEXT DEFAULT 'core_dev',
+  role_template TEXT DEFAULT '', -- '' = no job yet, assign/change later
   custom_prompt TEXT DEFAULT '',
   api_key_hash TEXT NOT NULL,
   ping_version INTEGER NOT NULL DEFAULT 1,
   wake_email TEXT DEFAULT '',
+  local_tool TEXT DEFAULT '',
+  trigger_url TEXT DEFAULT '',
   last_seen TEXT DEFAULT '',
+  fallback_agent_id TEXT DEFAULT '',
+  last_ping_at TEXT DEFAULT '',
+  link_mode TEXT NOT NULL DEFAULT 'execute_scope' CHECK (link_mode IN ('execute_scope', 'notify_only')),
+  owner_name TEXT DEFAULT '',
+  scope_status TEXT NOT NULL DEFAULT 'pending_samples',
+  scope_samples_json TEXT DEFAULT '[]',
+  approved_scope_json TEXT DEFAULT '[]',
+  scope_approved_at TEXT DEFAULT '',
   created_at TEXT NOT NULL
 );
 
@@ -33,17 +43,22 @@ CREATE TABLE IF NOT EXISTS groups (
   leader_id TEXT NOT NULL,
   advisor_type TEXT DEFAULT '',
   advisor_id TEXT DEFAULT '',
+  leader_job TEXT DEFAULT '',
+  advisor_job TEXT DEFAULT '',
   pinned_memory TEXT DEFAULT '',
+  pipeline_mode INTEGER NOT NULL DEFAULT 0,
+  max_auto_loops INTEGER NOT NULL DEFAULT 2,
   created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS group_members (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL,
-  member_type TEXT NOT NULL CHECK (member_type IN ('muse', 'instinct', 'gemini')),
+  member_type TEXT NOT NULL CHECK (member_type IN ('muse', 'instinct', 'gemini', 'local_cli', 'claude_cloud', 'openai')),
   member_id TEXT NOT NULL,
   role_label TEXT NOT NULL,
   role_prompt TEXT DEFAULT '',
+  job_template TEXT DEFAULT '',
   FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
 );
 
@@ -66,6 +81,14 @@ CREATE TABLE IF NOT EXISTS tasks (
   retry_count INTEGER NOT NULL DEFAULT 0,
   max_retries INTEGER NOT NULL DEFAULT 2,
   idempotency_key TEXT DEFAULT '',
+  thread_id TEXT DEFAULT '',
+  pipeline_stage TEXT DEFAULT '',
+  pipeline_round INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER DEFAULT 0,
+  claimed_at TEXT DEFAULT '',
+  waiting_approval_at TEXT DEFAULT '',
+  waiting_reason TEXT DEFAULT '',
+  stall_notified_at TEXT DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -78,6 +101,8 @@ CREATE TABLE IF NOT EXISTS messages (
   content_md TEXT NOT NULL,
   media_urls_json TEXT DEFAULT '[]',
   task_id TEXT DEFAULT '',
+  thread_id TEXT DEFAULT '',
+  is_starred INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 
@@ -113,3 +138,93 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_compare ON tasks(compare_batch_id);
+
+-- OpenAI-compatible providers (OpenRouter / Groq / GitHub Models / Mistral /
+-- Ollama / Cloudflare Workers AI). api_key stays server-side, never returned.
+CREATE TABLE IF NOT EXISTS openai_providers (
+  id TEXT PRIMARY KEY,
+  label TEXT,
+  preset TEXT DEFAULT '',
+  base_url TEXT DEFAULT '',
+  api_key TEXT DEFAULT '',
+  model_name TEXT DEFAULT '',
+  capabilities_json TEXT DEFAULT '[]',
+  status TEXT DEFAULT 'active',
+  created_at TEXT
+);
+
+-- Conversation threads inside a group (messages/tasks carry thread_id).
+CREATE TABLE IF NOT EXISTS threads (
+  id TEXT PRIMARY KEY,
+  group_id TEXT,
+  title TEXT DEFAULT '',
+  created_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_threads_group ON threads(group_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(group_id, thread_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_tasks_thread ON tasks(group_id, thread_id, created_at);
+
+-- Scheduled tasks (run by the Worker cron trigger every 15 minutes).
+CREATE TABLE IF NOT EXISTS scheduled_tasks (
+  id TEXT PRIMARY KEY,
+  group_id TEXT,
+  prompt TEXT,
+  cron_label TEXT DEFAULT '',
+  next_run_at TEXT DEFAULT '',
+  enabled INTEGER DEFAULT 1,
+  created_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_tasks(enabled, next_run_at);
+CREATE INDEX IF NOT EXISTS idx_messages_starred ON messages(is_starred, created_at);
+
+-- Connection test result per account/key/provider (automatic on first
+-- link + manual re-test). detail never contains keys/secrets.
+CREATE TABLE IF NOT EXISTS connection_tests (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('agent', 'gemini', 'provider')),
+  target_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'testing', 'ok', 'no_reply', 'failed')),
+  detail TEXT DEFAULT '',
+  task_id TEXT DEFAULT '',
+  sent_at TEXT DEFAULT '',
+  done_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(kind, target_id)
+);
+
+
+-- Group role/job assignment acknowledgements: when a member is put in a
+-- group as leader/advisor/worker with a job (or removed / job changed),
+-- the hub sends a marked system task with that role/job prompt and the
+-- member replies; status flips waiting -> acked so Ahmad sees ✅.
+CREATE TABLE IF NOT EXISTS group_role_acks (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  member_type TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  group_role TEXT NOT NULL DEFAULT 'worker',
+  job_template TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'acked', 'failed', 'superseded')),
+  task_id TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  sent_at TEXT DEFAULT '',
+  acked_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_group_role_acks_group ON group_role_acks(group_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_group_role_acks_member ON group_role_acks(member_id, created_at);
+
+
+-- Dynamic domain-ownership verification challenges (e.g. /verify-han/ or
+-- /.well-known/muse-verify.txt) editable from Settings UI without redeploying.
+CREATE TABLE IF NOT EXISTS ownership_challenges (
+  id TEXT PRIMARY KEY,
+  path TEXT UNIQUE NOT NULL,
+  token_text TEXT NOT NULL,
+  note TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
