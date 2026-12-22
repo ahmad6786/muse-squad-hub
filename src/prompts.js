@@ -24,7 +24,7 @@ export const SAFE_SCOPE_TEXT = `**بروتوكول ربط Muse Squad Hub (نطا
 - لو وضع الحساب في التطبيق \`notify_only\` (بيبان في \`ping\` و\`next-task\`): بعد إنشاء الموصل والتوكن، نبّهني بس إن فيه مهمة جديدة من غير سحب محتواها أو تنفيذها.
 
 **2) متابعة \`ping\` بصفر توكنز**
-- أنشئ Hook خفيف (\`bash/curl\` بدون أي أسرار وبصفر توكنز) يراقب \`GET /ping/{account_id}\` كل 20 ثانية مع هيدر \`User-Agent: MuseSquadHub-Agent/1.0\` ويتابع \`version\` و\`pending\`.
+- أنشئ Hook خفيف (\`bash/curl\` بدون أي أسرار وبصفر توكنز) يراقب \`GET /ping/{account_id}\` كل 5 ثوانٍ مع هيدر \`User-Agent: MuseSquadHub-Agent/1.0\` ويتابع \`version\` و\`pending\`.
 - عند التفعيل الأول أو تغيّر \`version\` مع وجود \`pending > 0\`: اسحب من \`GET /api/accounts/{account_id}/next-task\` (بحد أقصى 5 مهام في الدورة لحد ما يرجع \`task: null\`) وارفع الرد على \`POST /api/tasks/{task_id}/complete\`.
 
 **3) مساران واضحان للتنفيذ (احترم حدود الأمان بالكامل)**
@@ -466,7 +466,7 @@ export const PROMPT_LIBRARY = [
     "section": "القسم 1: برومبتات الربط التقني (تُرسل مرة واحدة فقط لكل حساب)",
     "category": "code",
     "title": "1.2 ربط حساب Meta Muse — الخطوة الثانية (Zero-Token Hook + Cron احتياطي)",
-    "prompt": "أنشئ **Hook** خفيف (`bash/curl -A \"MuseSquadHub-Agent/1.0\"` بدون أي أسرار وبصفر توكنز) يراقب `[APP_URL]/ping/[ACCOUNT_ID]` كل **20 ثانية** ويتابع `version` و`pending`.\nعند التفعيل الأول أو تغيّر `version` مع وجود `pending > 0`:\n- لو `notify_only: true`، نبّهني فقط بوجود مهمة جديدة بدون سحب أو تنفيذ.\n- في وضع التنفيذ، اسحب عبر الـ Custom Connector من `GET [APP_URL]/api/accounts/[ACCOUNT_ID]/next-task` (بحد أقصى 5 مهام حتى يرجع `task: null`).\n- **المسار الآمن (`text_only_reply` — بدون أثر خارجي):** المهام التي تطلب فقط قراءة النص/المرفق والرد بنص أو كود أو مراجعة أو خطة ورفعها إلى `POST [APP_URL]/api/tasks/{task_id}/complete` بدون لمس أي حسابات أو خدمات أخرى ← نفّذها تلقائيًا وارفع الرد داخل JSON: `{\"result_md\": \"نص ردك الكامل\"}`.\n- **المسار الحساس:** أي فعل له أثر خارجي أو يظهر له كارت سماح من المنصة ← اقف وبلّغ `POST [APP_URL]/api/tasks/{task_id}/waiting-approval` واستنى موافقتي في الشات.\nوأضف **Cron** احتياطي كل 4 ساعات بنفس القواعد." + AGENT_USER_AGENT_INSTRUCTION
+    "prompt": "أنشئ **Hook** خفيف (`bash/curl -A \"MuseSquadHub-Agent/1.0\"` بدون أي أسرار وبصفر توكنز) يراقب `[APP_URL]/ping/[ACCOUNT_ID]` كل **5 ثوانٍ** ويتابع `version` و`pending`.\nعند التفعيل الأول أو تغيّر `version` مع وجود `pending > 0`:\n- لو `notify_only: true`، نبّهني فقط بوجود مهمة جديدة بدون سحب أو تنفيذ.\n- في وضع التنفيذ، اسحب عبر الـ Custom Connector من `GET [APP_URL]/api/accounts/[ACCOUNT_ID]/next-task` (بحد أقصى 5 مهام حتى يرجع `task: null`).\n- **المسار الآمن (`text_only_reply` — بدون أثر خارجي):** المهام التي تطلب فقط قراءة النص/المرفق والرد بنص أو كود أو مراجعة أو خطة ورفعها إلى `POST [APP_URL]/api/tasks/{task_id}/complete` بدون لمس أي حسابات أو خدمات أخرى ← نفّذها تلقائيًا وارفع الرد داخل JSON: `{\"result_md\": \"نص ردك الكامل\"}`.\n- **المسار الحساس:** أي فعل له أثر خارجي أو يظهر له كارت سماح من المنصة ← اقف وبلّغ `POST [APP_URL]/api/tasks/{task_id}/waiting-approval` واستنى موافقتي في الشات.\nوأضف **Cron** احتياطي كل 4 ساعات بنفس القواعد." + AGENT_USER_AGENT_INSTRUCTION
   },
   {
     "id": "lib_1_3",

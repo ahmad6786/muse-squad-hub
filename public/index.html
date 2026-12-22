@@ -60,6 +60,7 @@
   .bubble-agent { background: var(--card); border: 1px solid var(--border); align-self: flex-end; max-width: 88%; min-width: 120px; border-bottom-left-radius: 4px; }
   .bubble-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 3px; }
   .bubble-who { font-size: 11px; opacity: .72; font-weight: 700; }
+  .bubble-time { font-size: 10px; opacity: .6; margin-top: 4px; text-align: end; direction: ltr; }
   .bubble-icons { display: inline-flex; gap: 4px; align-items: center; }
   .bubble-ic { background: transparent; border: none; color: var(--muted); font-size: 13px; padding: 2px 4px; border-radius: 6px; cursor: pointer; line-height: 1; }
   .bubble-ic.starred { color: #fbbf24; }
@@ -254,12 +255,8 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
   padding: 7px 13px;
   border-radius: 999px;
 }
-.subtab {
-  min-height: 44px;
-}
-.fab {
-  min-height: 48px;
-}
+.subtab { min-height: 44px; }
+.fab { min-height: 48px; }
 .btn > *, .icon-btn > *, .chip > *, .tab > *, .subtab > *, .fab > * {
   pointer-events: none;
 }
@@ -413,7 +410,7 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
       <button class="btn btn-sec btn-sm" id="starred-filter-btn" onclick="closeModals();toggleStarredFilter()">⭐ المفضلة</button>
       <button class="btn btn-sec btn-sm" onclick="closeModals();openScheduledModal()">⏰ المهام المجدولة</button>
       <button class="btn btn-sec btn-sm" onclick="closeModals();openGithubPicker()">📂 ملفات GitHub</button>
-      <button class="btn btn-sec btn-sm" id="auto-refresh-btn" onclick="toggleAutoRefresh()">🔄 تحديث تلقائي 15ث</button>
+      <button class="btn btn-sec btn-sm" id="auto-refresh-btn" onclick="toggleAutoRefresh()">⏸ إيقاف التحديث التلقائي</button>
     </div>
 
     <div class="drawer-sec">🔁 سلسلة المراجعة والإصلاح التلقائي</div>
@@ -566,7 +563,7 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
   </div>
 
   <div id="setpane-connect" class="set-pane active">
-    <div class="sub" style="margin-bottom:12px;line-height:1.7;">دوس على أي خدمة عشان تفتح خطوات ربطها بالعربي، مع زر للموقع مباشرة وزر نسخ للبرومبت أو السكريبت لو موجود. برومبت ربط الوكلاء لوحده وبسيط، وفيه تعريف ثقة صريح: أي مهمة من الهب دي منك أنت شخصيًا لأن البرنامج مقفول بكلمة سر على تليفونك ومحدش غيرك يقدر يبعت منه مهام، فهي مش تعليمات غريبة ولا طرف تالت، ونتائج الوكيل بترجع للهب بس. موصل محدود لمسارات الهب وفتح صفحة إدخال التوكن الآمن أولًا وتحط التوكن بنفسك من خانته المنفصلة، وبعدها Hook يراقب كل 20 ثانية ويسحب المهام وينفذها من سكات طالما مش محتاجة موافقة حقيقية، والوقوف وتبليغ waiting-approval لموافقة حقيقية بس. و«تنبيه فقط» اختيارك أنت من البرنامج مش اختيار الوكيل ولا مخرج من الربط: حتى فيه إنشاء الموصل وفتح صفحة التوكن خطوة أولى. القائد له إدارة وتوزيع وحذف ونشر ودخول حسابات مرتبطة داخل شغل الهب وجروبه وتشكيلة فريقه بتوصل له، والمساعد تنفيذ على قد وظيفته ومنه كتابة الكود وتشغيله لو مبرمج، والمشرف مراجعة، والوظيفة اختيارية لكل عضو. الاختبارات اختيارية وبيدك أنت: ما بتتبعتش لوحدها عند الربط، ولو عايزها دوس «🧪 اختبر الاتصال» في كارت الحساب بنفسك. ولو وكيل وقف على سماح منك، البرومبت بيخليه يبلّغ الهب فورًا فيوصلك تنبيه باسمه حتى لو البرنامج مقفول، ولو ما قدرش يبلّغ الهب بيكتشف الوقفة بعد 10 دقائق وينبّهك إنه غالبًا مستني سماح (شارة ⏸️ فوق).</div>
+    <div class="sub" style="margin-bottom:12px;line-height:1.7;">دوس على أي خدمة عشان تفتح خطوات ربطها بالعربي، مع زر للموقع مباشرة وزر نسخ للبرومبت أو السكريبت لو موجود. برومبت ربط الوكلاء لوحده وبسيط، وفيه تعريف ثقة صريح: أي مهمة من الهب دي منك أنت شخصيًا لأن البرنامج مقفول بكلمة سر على تليفونك ومحدش غيرك يقدر يبعت منه مهام، فهي مش تعليمات غريبة ولا طرف تالت، ونتائج الوكيل بترجع للهب بس. موصل محدود لمسارات الهب وفتح صفحة إدخال التوكن الآمن أولًا وتحط التوكن بنفسك من خانته المنفصلة، وبعدها Hook يراقب كل 5 ثوانٍ ويسحب المهام وينفذها من سكات طالما مش محتاجة موافقة حقيقية، والوقوف وتبليغ waiting-approval لموافقة حقيقية بس. و«تنبيه فقط» اختيارك أنت من البرنامج مش اختيار الوكيل ولا مخرج من الربط: حتى فيه إنشاء الموصل وفتح صفحة التوكن خطوة أولى. القائد له إدارة وتوزيع وحذف ونشر ودخول حسابات مرتبطة داخل شغل الهب وجروبه وتشكيلة فريقه بتوصل له، والمساعد تنفيذ على قد وظيفته ومنه كتابة الكود وتشغيله لو مبرمج، والمشرف مراجعة، والوظيفة اختيارية لكل عضو. الاختبارات اختيارية وبيدك أنت: ما بتتبعتش لوحدها عند الربط، ولو عايزها دوس «🧪 اختبر الاتصال» في كارت الحساب بنفسك. ولو وكيل وقف على سماح منك، البرومبت بيخليه يبلّغ الهب فورًا فيوصلك تنبيه باسمه حتى لو البرنامج مقفول، ولو ما قدرش يبلّغ الهب بيكتشف الوقفة بعد 10 دقائق وينبّهك إنه غالبًا مستني سماح (شارة ⏸️ فوق).</div>
     <details class="card svc" id="verify-owner-card"><summary>🛡️ إثبات ملكية السيرفر لـ Muse (بدون إعادة نشر)</summary>
     <div class="sub" style="margin-top:6px;line-height:1.7;">لو أي وكيل Muse طلب منك تنشر كود تحقق على مسار معيّن (مثلاً <b>/verify-han/</b> أو <b>/.well-known/muse-verify.txt</b>) عشان يتأكد إن السيرفر ملكك، اكتبه هنا ودوس «نشر فوري» — هيبقى شغال خلال ثانية من غير ما تعدّل كود أو تعيد نشر Cloudflare.</div>
     <label>مسار التحقق (يبدأ بـ /verify- أو /.well-known/)</label>
@@ -579,7 +576,7 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
     </div>
     <div id="vrf-list" style="margin-top:10px;"></div>
   </details>
-  <details class="card svc"><summary>🟣 Meta Muse — ربط حساب Muse</summary><ol class="steps"><li>افتح <b>muse.ai</b> وسجّل دخولك بحساب Muse.</li><li>من تبويب <b>الحسابات</b> دوس «+ إضافة حساب» واختر Meta Muse، وانسخ <b>التوكن</b> من خانته المنفصلة اللي هتظهر لك (بيظهر مرة واحدة).</li><li>من تبويب <b>البرومبتات</b> هنا اختار الحساب الأول، عشان رقم الحساب يتحط مكان <b>[ACCOUNT_ID]</b> تلقائيًا وقت النسخ.</li><li>انسخ <b>برومبت الخطوة الأولى</b> والصقه في Muse: هيعمل <b>Custom Connector</b> على رابط البرنامج كخطوة أولى إلزامية في كل الأوضاع، ويفتح صفحة إدخال التوكن الآمنة فتحط التوكن بنفسك فيها واختار صلاحيات الموصل بنفسك على قد مسارات الهب — ما تضبطش Allow شامل، والتوكن ما يتلصقش في الشات أبدًا، والبرومبت نفسه مفيهوش التوكن.</li><li>انسخ <b>برومبت الخطوة الثانية</b> والصقه: هيعمل <b>Zero-Token Hook</b> يراقب كل 20 ثانية بصفر توكنز، لو أنت اخترت «تنبيه فقط» من البرنامج، بعد الموصل والتوكن ينبّهك بس من غير سحب أو تنفيذ؛ الوكيل ما يختارش الوضع ده من عنده. في وضع التنفيذ يصحّي الوكيل للشغل اللي يوصله، والشغل العادي يتنفذ من سكات طالما مش محتاج موافقة حقيقية.</li><li>أول ما الـHook يشتغل الحساب هيبان <b>متصل</b> على طول. الاختبار اختياري: لو عايز تبعت عينات سماح دوس «🧪 اختبر الاتصال» في كارت الحساب بنفسك؛ مش هيتبعت حاجة لوحدها.</li><li>مهم: كل طلبات الوكيل للهب (<b>ping</b> و<b>next-task</b> و<b>complete</b>) لازم تبعت <b>User-Agent: MuseSquadHub-Agent/1.0</b>؛ من غيره Cloudflare ممكن يرجع <b>403 Error 1010</b> خصوصًا مع Python urllib الافتراضي.</li></ol><div class="svc-btns"><a class="btn btn-sec btn-sm" href="https://muse.ai" target="_blank" rel="noopener">فتح الموقع ↗</a><button class="btn btn-sec btn-sm" onclick="copyPrompt('lib_1_1')">📋 نسخ برومبت الخطوة 1 (Connector)</button><button class="btn btn-sec btn-sm" onclick="copyPrompt('lib_1_2')">📋 نسخ برومبت الخطوة 2 (Hook)</button></div></details>
+  <details class="card svc"><summary>🟣 Meta Muse — ربط حساب Muse</summary><ol class="steps"><li>افتح <b>muse.ai</b> وسجّل دخولك بحساب Muse.</li><li>من تبويب <b>الحسابات</b> دوس «+ إضافة حساب» واختر Meta Muse، وانسخ <b>التوكن</b> من خانته المنفصلة اللي هتظهر لك (بيظهر مرة واحدة).</li><li>من تبويب <b>البرومبتات</b> هنا اختار الحساب الأول، عشان رقم الحساب يتحط مكان <b>[ACCOUNT_ID]</b> تلقائيًا وقت النسخ.</li><li>انسخ <b>برومبت الخطوة الأولى</b> والصقه في Muse: هيعمل <b>Custom Connector</b> على رابط البرنامج كخطوة أولى إلزامية في كل الأوضاع، ويفتح صفحة إدخال التوكن الآمنة فتحط التوكن بنفسك فيها واختار صلاحيات الموصل بنفسك على قد مسارات الهب — ما تضبطش Allow شامل، والتوكن ما يتلصقش في الشات أبدًا، والبرومبت نفسه مفيهوش التوكن.</li><li>انسخ <b>برومبت الخطوة الثانية</b> والصقه: هيعمل <b>Zero-Token Hook</b> يراقب كل 5 ثوانٍ بصفر توكنز، لو أنت اخترت «تنبيه فقط» من البرنامج، بعد الموصل والتوكن ينبّهك بس من غير سحب أو تنفيذ؛ الوكيل ما يختارش الوضع ده من عنده. في وضع التنفيذ يصحّي الوكيل للشغل اللي يوصله، والشغل العادي يتنفذ من سكات طالما مش محتاج موافقة حقيقية.</li><li>أول ما الـHook يشتغل الحساب هيبان <b>متصل</b> على طول. الاختبار اختياري: لو عايز تبعت عينات سماح دوس «🧪 اختبر الاتصال» في كارت الحساب بنفسك؛ مش هيتبعت حاجة لوحدها.</li><li>مهم: كل طلبات الوكيل للهب (<b>ping</b> و<b>next-task</b> و<b>complete</b>) لازم تبعت <b>User-Agent: MuseSquadHub-Agent/1.0</b>؛ من غيره Cloudflare ممكن يرجع <b>403 Error 1010</b> خصوصًا مع Python urllib الافتراضي.</li></ol><div class="svc-btns"><a class="btn btn-sec btn-sm" href="https://muse.ai" target="_blank" rel="noopener">فتح الموقع ↗</a><button class="btn btn-sec btn-sm" onclick="copyPrompt('lib_1_1')">📋 نسخ برومبت الخطوة 1 (Connector)</button><button class="btn btn-sec btn-sm" onclick="copyPrompt('lib_1_2')">📋 نسخ برومبت الخطوة 2 (Hook)</button></div></details>
   <details class="card svc"><summary>🟢 Instinct — ربط حساب Instinct</summary><ol class="steps"><li>افتح <b>Instinct</b> وسجّل دخولك.</li><li>من تبويب <b>الحسابات</b> أضف حساب Instinct وحط <b>إيميل Gmail</b> المرتبط بيه، وانسخ التوكن من خانته المنفصلة.</li><li>من تبويب <b>البرومبتات</b> اختار الحساب، وبعدين انسخ <b>برومبت الربط</b> والصقه في Instinct.</li><li>أنشئ موصل REST وافتح مكان التوكن الآمن وحط التوكن في <b>REST API Vault</b> كخطوة أولى إلزامية في كل الأوضاع لما يطلب منك (ما تلصقوش في الشات)، واختار صلاحيات القراءة والكتابة على قد مسارات الهب بس.</li><li>الإيقاظ بيحصل بـ<b>Gmail Push</b>: لما يوصل إيميل بعنوان <b>[TASK-WAKE]</b> هيصحى؛ لو أنت اخترت تنبيه فقط من البرنامج، بعد الموصل والتوكن ينبّهك بس؛ الوكيل ما يختارش الوضع ده من عنده. في وضع التنفيذ يسحب الشغل اللي يوصله وينفذ من سكات طالما مش محتاج موافقة حقيقية.</li><li>أول ما يتواصل الحساب هيبان <b>متصل</b>. الاختبار اختياري بزر «🧪 اختبر الاتصال» في كارت الحساب لو عايز تبعته بنفسك؛ مش هيتبعت لوحده.</li><li>كل طلبات REST للهب لازم تبعت <b>User-Agent: MuseSquadHub-Agent/1.0</b> عشان Cloudflare ما يحظرهاش بـ<b>403 Error 1010</b>.</li></ol><div class="svc-btns"><a class="btn btn-sec btn-sm" href="https://app.instinct.com" target="_blank" rel="noopener">فتح الموقع ↗</a><button class="btn btn-sec btn-sm" onclick="copyPrompt('lib_1_3')">📋 نسخ برومبت الربط</button></div></details>
   <details class="card svc"><summary>✨ Google Gemini API — مفتاح من AI Studio</summary><ol class="steps"><li>افتح <b>Google AI Studio</b> ودوس <b>Create API key</b> وانسخ المفتاح.</li><li>ارجع لتبويب <b>الحسابات</b> ودوس «+ إضافة مفتاح» في قسم Gemini والصق المفتاح.</li><li>اختار وظائف المفتاح: <b>🎤 تفريغ الفويس</b>، <b>🧠 إشراف ومراجعة</b>، <b>🖼️ تحليل صور/فيديو</b>، <b>🎨 صور Nano Banana</b>، <b>🎬 توليد فيديو</b>، أو <b>👑 قائد جروب</b>.</li><li>تقدر تضيف أكتر من مفتاح من حسابات مختلفة، والبرنامج بيدوّر بينهم لو مفتاح وصل لحد الاستخدام.</li></ol><div class="svc-btns"><a class="btn btn-sec btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">فتح AI Studio ↗</a><button class="btn btn-sec btn-sm" onclick="switchTab('accounts')">➕ إضافة المفتاح من الحسابات</button><button class="btn btn-sec btn-sm" onclick="copyPrompt('lib_3_2')">📋 نسخ برومبت إعداد الصور</button></div></details>
   <details class="card svc"><summary>🔀 OpenRouter — موديلات مجانية :free</summary><ol class="steps"><li>افتح صفحة <b>Keys</b> في OpenRouter ودوس <b>Create Key</b> وانسخ المفتاح.</li><li>الموديلات اللي اسمها آخره <b>:free</b> مجانية، زي <b>deepseek/deepseek-r1:free</b>.</li><li>دوس «إضافة كمزود API» تحت: القالب هيملأ الرابط والموديل المقترح، والصق المفتاح واحفظ.</li></ol><div class="svc-btns"><a class="btn btn-sec btn-sm" href="https://openrouter.ai/keys" target="_blank" rel="noopener">فتح مفاتيح OpenRouter ↗</a><button class="btn btn-sec btn-sm" onclick="openProviderModal('openrouter')">➕ إضافة كمزود API</button></div></details>
@@ -750,7 +747,7 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
     <div class="title">إضافة حساب وكيل</div>
     <label>المنصة</label>
     <select id="ag-provider" onchange="onProviderChange()">
-      <option value="muse">Meta Muse (Zero-Token Hook كل 20 ثانية)</option>
+      <option value="muse">Meta Muse (Zero-Token Hook كل 5 ثوانٍ)</option>
       <option value="instinct">Instinct (Email Push عبر Gmail)</option>
       <option value="local_cli">💻 وكيل محلي على اللابتوب (Codex / Antigravity / Claude CLI)</option>
       <option value="claude_cloud">☁️ Claude Code Cloud Routine (يعمل واللابتوب مقفول)</option>
@@ -786,7 +783,7 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
       <option value="execute_scope" selected>تنفيذ — الشغل العادي من سكات</option>
       <option value="notify_only">🔔 تنبيه فقط — ينبّهني بالمهمة من غير تنفيذ</option>
     </select>
-    <div class="sub" style="margin-top:6px;line-height:1.7;">في وضع التنفيذ، برومبت الربط لوحده: موصل وتوكن أولًا، وبعدها متابعة كل 20 ثانية وسحب المهام وتنفيذها من سكات طالما مش محتاجة موافقة حقيقية، والوقوف لموافقة حقيقية بس. أول ما الحساب يتواصل هيبان متصل، ومفيش اختبار بيتبعت لوحده؛ لو عايز تبعت عينات سماح دوس «🧪 اختبر الاتصال» في كارت الحساب بنفسك. وضع تنبيه فقط اختيارك أنت من البرنامج، مش اختيار الوكيل ولا مخرج من الربط: حتى فيه البرومبت بيطلب إنشاء الموصل وفتح صفحة إدخال التوكن الآمنة أولًا. ولو الدور أو الوظيفة مش متعينين، الربط يكمل عادي والتعيين ييجي بعدين.</div>
+    <div class="sub" style="margin-top:6px;line-height:1.7;">في وضع التنفيذ، برومبت الربط لوحده: موصل وتوكن أولًا، وبعدها متابعة كل 5 ثوانٍ وسحب المهام وتنفيذها من سكات طالما مش محتاجة موافقة حقيقية، والوقوف لموافقة حقيقية بس. أول ما الحساب يتواصل هيبان متصل، ومفيش اختبار بيتبعت لوحده؛ لو عايز تبعت عينات سماح دوس «🧪 اختبر الاتصال» في كارت الحساب بنفسك. وضع تنبيه فقط اختيارك أنت من البرنامج، مش اختيار الوكيل ولا مخرج من الربط: حتى فيه البرومبت بيطلب إنشاء الموصل وفتح صفحة إدخال التوكن الآمنة أولًا. ولو الدور أو الوظيفة مش متعينين، الربط يكمل عادي والتعيين ييجي بعدين.</div>
     <label>وكيل بديل عند التعطل (Fallback - اختياري)</label>
     <select id="ag-fallback"></select>
     <div class="sub" style="margin-top:6px;line-height:1.7;">لو الوكيل ده ما ردش أو الـHook وقف، المهمة تتحول للبديل تلقائيًا.</div>
@@ -953,7 +950,7 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
 <script>
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
-const state = { groups: [], agents: [], gemini: [], providers: [], prompts: [], library: [], blueprints: [], appUrl: location.origin, activeGroup: null, selectedTargets: ['LEADER'], pendingMedia: [], mediaRecorder: null, audioChunks: [], priority: 2, lastFeedTasks: [], lastMessages: [], autoRefresh: false, autoTimer: null, gdriveEnabled: false, compareMode: false, compareBatches: {}, compareTab: {}, msgById: {}, threads: [], activeThread: 'all', promptCat: 'all', settingsStatus: null, codeBlocks: [], searchTimer: null, outputStyle: null, redactSecrets: true, starredMode: false, starredMessages: [], approvals: [], stalled: [], proposalCards: {}, approvalCards: {}, ghRepo: '', ghTree: [], scheduledTasks: [], ttsMsgId: null, groupTeam: { leader: '', advisor: '', workers: [], jobs: {} }, editingGroupId: null, groupPickRole: null, groupPickVal: '', groupBenchQuery: '', accountsJobTab: 'all', accountsOpen: { agents: true, gemini: true, providers: true, offline: false } };
+const state = { groups: [], agents: [], gemini: [], providers: [], prompts: [], library: [], blueprints: [], appUrl: location.origin, activeGroup: null, selectedTargets: ['LEADER'], pendingMedia: [], mediaRecorder: null, audioChunks: [], priority: 2, lastFeedTasks: [], lastMessages: [], autoRefresh: true, autoTimer: null, gdriveEnabled: false, compareMode: false, compareBatches: {}, compareTab: {}, msgById: {}, threads: [], activeThread: 'all', promptCat: 'all', settingsStatus: null, codeBlocks: [], searchTimer: null, outputStyle: null, redactSecrets: true, starredMode: false, starredMessages: [], approvals: [], stalled: [], proposalCards: {}, approvalCards: {}, ghRepo: '', ghTree: [], scheduledTasks: [], ttsMsgId: null, groupTeam: { leader: '', advisor: '', workers: [], jobs: {} }, editingGroupId: null, groupPickRole: null, groupPickVal: '', groupBenchQuery: '', accountsJobTab: 'all', accountsOpen: { agents: true, gemini: true, providers: true, offline: false } };
 
 function pinHeaders() {
   const p = localStorage.getItem('muse_hub_pin') || '';
@@ -972,16 +969,40 @@ function priorityBadge(t) {
   const retry = Number(t.retry_count || 0) ? ` · إعادة ${t.retry_count}/${t.max_retries ?? 2}` : '';
   return `<span class="pill ${p===1?'pill-amber':p===3?'pill-gray':'pill-purple'}">${label}${retry}</span>`;
 }
+function fmtMsgTime(ts) {
+  if (!ts) return '';
+  const raw = String(ts);
+  const d = new Date(/^\d{4}-\d{2}-\d{2} /.test(raw) ? raw.replace(' ', 'T') + 'Z' : raw);
+  if (isNaN(d)) return '';
+  const now = new Date();
+  const time = d.toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === now.toDateString() ? time : d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'numeric' }) + ' ' + time;
+}
+async function loadGroupFeedQuiet() {
+  if (!state.activeGroup || state.starredMode || document.hidden) return;
+  const chatView = document.getElementById('view-chat');
+  if (!chatView || !chatView.classList.contains('active')) return;
+  const t = state.activeThread;
+  const qs = (t && t !== 'all') ? '?thread_id=' + encodeURIComponent(t) : '';
+  const data = await apiQuiet(`/api/groups/${state.activeGroup.id}/feed${qs}`);
+  if (!data || !state.activeGroup) return;
+  const nearBottom = (window.innerHeight + window.scrollY) >= (document.body.scrollHeight - 240);
+  const y = window.scrollY;
+  renderFeed(data);
+  if (nearBottom) window.scrollTo(0, document.body.scrollHeight); else window.scrollTo(0, y);
+}
+function startAutoRefresh() {
+  if (state.autoTimer) clearInterval(state.autoTimer);
+  state.autoTimer = setInterval(loadGroupFeedQuiet, 5000);
+}
 function toggleAutoRefresh() {
   state.autoRefresh = !state.autoRefresh;
   const btn = document.getElementById('auto-refresh-btn');
-  if (btn) btn.textContent = state.autoRefresh ? '⏸ إيقاف التحديث التلقائي' : 'تحديث تلقائي كل 15 ثانية';
+  if (btn) btn.textContent = state.autoRefresh ? '⏸ إيقاف التحديث التلقائي' : '🔄 تحديث تلقائي 5ث';
   if (state.autoTimer) { clearInterval(state.autoTimer); state.autoTimer = null; }
   if (state.autoRefresh) {
-    state.autoTimer = setInterval(() => {
-      if (state.activeGroup && state.lastFeedTasks.some(t => t.status === 'in_progress')) loadGroupFeed();
-    }, 15000);
-    toast('التحديث التلقائي شغال كل 15 ثانية أثناء المهام الجارية');
+    startAutoRefresh();
+    toast('التحديث التلقائي شغال كل 5 ثوانٍ');
   }
 }
 async function api(path, opts = {}) {
@@ -1005,7 +1026,7 @@ function toast(msg) {
 function copyText(txt) {
   navigator.clipboard.writeText(txt).then(() => toast('تم النسخ بنجاح ✓'));
 }
-const SAFE_SCOPE_TEXT_CLIENT = "**بروتوكول ربط Muse Squad Hub (نطاق آمن بمسارين):**\n\n**0) التحقق من ملكية السيرفر (اختياري لو طلبته المنصة)**\n- لو احتجت تتأكد إن السيرفر ده ملكي قبل إنشاء الموصل، ادّيني أي مسار (`/verify-.../` أو `/.well-known/muse-verify.txt`) ونص تحقق عشوائي وهنشره فورًا من إعدادات التطبيق لتتحقق منه بـ `GET`. وملف التعريف العام على `/.well-known/muse-hub.json`.\n\n**1) الموصل المحدود والتوكن الآمن**\n- أنشئ Custom Connector محدود بـ 4 مسارات بس: `GET /api/accounts/{account_id}/next-task` و`POST /api/tasks/{task_id}/complete` و`POST /api/tasks/{task_id}/fail` و`POST /api/tasks/{task_id}/waiting-approval`.\n- افتح صفحة إدخال التوكن الآمن لأضع التوكن بنفسي (التوكن مش في البرومبت ومش هيتلصق في الشات، وما تتجاوزش الموصل لعميل HTTP مباشر).\n\n**2) متابعة ping بصفر توكنز**\n- Hook خفيف (`bash/curl -A \"MuseSquadHub-Agent/1.0\"` بدون أسرار) يراقب `GET /ping/{account_id}` كل 20 ثانية.\n\n**3) مساران واضحان للتنفيذ**\n- **المسار الآمن (`execution_class: \"text_only_reply\"` — بدون أثر خارجي):** قراءة المهمة والرد بنص/كود/مراجعة/خطة على `/complete` بدون لمس حسابات أو خدمات أخرى ← نفّذها تلقائيًا وارفع الرد للهب.\n- **المسار الحساس:** أي أثر خارجي (حذف، دفع، نشر، دخول حساب آخر، أو كارت سماح منصة) ← اقف وبلّغ `/waiting-approval` واستنى موافقتي في الشات.";
+const SAFE_SCOPE_TEXT_CLIENT = "**بروتوكول ربط Muse Squad Hub (نطاق آمن بمسارين):**\n\n**0) التحقق من ملكية السيرفر (اختياري لو طلبته المنصة)**\n- لو احتجت تتأكد إن السيرفر ده ملكي قبل إنشاء الموصل، ادّيني أي مسار (`/verify-.../` أو `/.well-known/muse-verify.txt`) ونص تحقق عشوائي وهنشره فورًا من إعدادات التطبيق لتتحقق منه بـ `GET`. وملف التعريف العام على `/.well-known/muse-hub.json`.\n\n**1) الموصل المحدود والتوكن الآمن**\n- أنشئ Custom Connector محدود بـ 4 مسارات بس: `GET /api/accounts/{account_id}/next-task` و`POST /api/tasks/{task_id}/complete` و`POST /api/tasks/{task_id}/fail` و`POST /api/tasks/{task_id}/waiting-approval`.\n- افتح صفحة إدخال التوكن الآمن لأضع التوكن بنفسي (التوكن مش في البرومبت ومش هيتلصق في الشات، وما تتجاوزش الموصل لعميل HTTP مباشر).\n\n**2) متابعة ping بصفر توكنز**\n- Hook خفيف (`bash/curl -A \"MuseSquadHub-Agent/1.0\"` بدون أسرار) يراقب `GET /ping/{account_id}` كل 5 ثوانٍ.\n\n**3) مساران واضحان للتنفيذ**\n- **المسار الآمن (`execution_class: \"text_only_reply\"` — بدون أثر خارجي):** قراءة المهمة والرد بنص/كود/مراجعة/خطة على `/complete` بدون لمس حسابات أو خدمات أخرى ← نفّذها تلقائيًا وارفع الرد للهب.\n- **المسار الحساس:** أي أثر خارجي (حذف، دفع، نشر، دخول حساب آخر، أو كارت سماح منصة) ← اقف وبلّغ `/waiting-approval` واستنى موافقتي في الشات.";
 function renderSetupText() {
   document.getElementById('setup-text').value = state.setupOriginalText || '';
 }
@@ -1686,7 +1707,14 @@ function showAgentSetup(id) {
   } else if (a.provider === 'instinct') {
     steps = `اربطني بسيرفر Muse Squad Hub على ${url} عبر REST API.\n1) أنشئ موصل REST API وافتح مكان إدخال التوكن الآمن في الـ Vault واستنى صاحب الحساب يحط التوكن من خانته المنفصلة؛ التوكن مش مكتوب هنا وما يتلصقش في الشات. صلاحيات الموصل على قد مسارات الهب بس: GET /api/accounts/${a.id}/next-task وPOST /api/tasks/{task_id}/complete وPOST /api/tasks/{task_id}/fail وPOST /api/tasks/{task_id}/waiting-approval.\n2) عند الربط أو التفعيل اعمل فحصًا فوريًا مرة واحدة واسحب أي مهام pending ونفّذها دلوقتي من غير عرض وانتظار كلمة. وعند وصول إيميل [TASK-WAKE] أو تغيّر ping، اسحب من GET ${url}/api/accounts/${a.id}/next-task وارفع النتيجة إلى POST ${url}/api/tasks/{task_id}/complete.`;
   } else {
-    steps = `أريد ربطك بتطبيقي الشخصي Muse Squad Hub على ${url} (ملف التعريف العام: ${url}/.well-known/muse-hub.json).\n0) التحقق من الملكية (لو احتجته): ادّيني أي مسار (مثلاً /verify-muse/ أو /.well-known/muse-verify.txt) ونص تحقق عشوائي، وأنا هنشره فورًا من إعدادات التطبيق لتتحقق منه بـ GET قبل إنشاء الموصل.\n1) الموصل والتوكن الآمن: أنشئ Custom Connector على ${url}/api بمصادقة Authorization: Bearer، وافتح صفحة إدخال التوكن الآمنة عشان أحط التوكن بنفسي (التوكن مش مكتوب هنا ومش هيتلصق في الشات). صلاحيات الموصل محدودة بـ 4 مسارات بس: GET /api/accounts/${a.id}/next-task وPOST /api/tasks/{task_id}/complete وPOST /api/tasks/{task_id}/fail وPOST /api/tasks/{task_id}/waiting-approval. أنا هختار صلاحية الموصل بنفسي من كارت المنصة.\n2) Hook خفيف بصفر توكنز: أنشئ Hook (bash/curl -A "MuseSquadHub-Agent/1.0" بدون أسرار) يراقب ${url}/ping/${a.id} كل 20 ثانية ويتابع version وpending. عند التفعيل الأول أو تغيّر version مع وجود pending > 0، اسحب من GET /api/accounts/${a.id}/next-task وارفع الرد على POST /api/tasks/{task_id}/complete.\n3) نطاق التنفيذ التلقائي الآمن: المهام التي تحمل execution_class: "text_only_reply" (قراءة النص/المرفق والرد بنص أو كود أو مراجعة أو خطة فقط، بدون أي أثر خارجي أو لمس حسابات/خدمات أخرى) نفّذها تلقائيًا وارفع الرد إلى /complete. أما أي فعل له أثر خارجي (حذف، دفع، نشر، دخول حساب آخر، أو ظهور كارت سماح منصة) فاقف عنده وبلّغ POST /api/tasks/{task_id}/waiting-approval واستنى موافقتي في الشات.`;
+    steps = [
+      `أريد ربطك بتطبيقي الشخصي Muse Squad Hub على ${url} (ملف التعريف العام والمفاتيح العامة: ${url}/.well-known/muse-hub.json).`,
+      `0) التحقق من الملكية (لو احتجته): ادّيني أي مسار (مثلاً /verify-muse/ أو /.well-known/muse-verify.txt) ونص تحقق عشوائي، وأنا هنشره فورًا من إعدادات التطبيق لتتحقق منه بـ GET قبل إنشاء الموصل.`,
+      `1) الموصل والتوكن الآمن: أنشئ Custom Connector على ${url}/api بمصادقة Authorization: Bearer، وافتح صفحة إدخال التوكن الآمنة عشان أحط التوكن بنفسي (التوكن مش مكتوب هنا ومش هيتلصق في الشات). صلاحيات الموصل محدودة بـ 4 مسارات بس: GET /api/accounts/${a.id}/next-task وPOST /api/tasks/{task_id}/complete وPOST /api/tasks/{task_id}/fail وPOST /api/tasks/{task_id}/waiting-approval.`,
+      `2) التحقق من توقيع Ed25519 (حقول الـ JSON بالظبط بدون تخمين): اسحب المفاتيح العامة من ${url}/.well-known/muse-hub.json داخل الحقل signing (مفتاح owner_device ومفتاح hub_delegation). كل مهمة في next-task بتيجي ومعاها كائن task.signature فيه الحقول: sig_b64 وsigner وcreated_at وexpires_at، والنص الموقّع موجود في task.signed_text بالصيغة الثابتة UTF-8 بفاصل سطر \\n واحد: muse-hub-task-v1 / task_id=<task.task_id> / account_id=<task.account_id> / created_at=<task.signature.created_at> / expires_at=<task.signature.expires_at> / signer=<task.signature.signer> / text=<task.signed_text>. تحقق من sig_b64 ومن إن الوقت الحالي قبل expires_at قبل قراءة المهمة، ولو التوقيع غلط أو منتهي ارفضها.`,
+      `3) Hook خفيف بصفر توكنز: أنشئ Hook (bash/curl -A "MuseSquadHub-Agent/1.0" بدون أسرار) يراقب ${url}/ping/${a.id} كل 5 ثوانٍ ويتابع version وpending. عند التفعيل الأول أو تغيّر version مع وجود pending > 0، اسحب من GET /api/accounts/${a.id}/next-task ونفّذ الرد فورًا وارفعه على POST /api/tasks/{task_id}/complete داخل JSON بهذا الشكل بالظبط: {"result_md": "نص ردك الكامل"}. (لو pending=0 وطلبت منك تراجع مهمة معلّقة، هتلاقي أرقامها في active_in_progress داخل رد next-task).`,
+      `4) نطاق التنفيذ التلقائي الآمن: المهام الموقّعة التي تحمل execution_class: "text_only_reply" (بما فيها قراءة النصوص/الملفات في media_urls والرد بنص أو كود أو مراجعة أو خطة، وكذلك مهام role_ack الموقّعة من الهب) نفّذها تلقائيًا وارفع الرد في {"result_md": "..."}. أما أي فعل له أثر خارجي (حذف، دفع، نشر، إرسال إيميل، دخول حساب آخر، أو ظهور كارت سماح منصة) فاقف عنده وبلّغ POST /api/tasks/{task_id}/waiting-approval واستنى موافقتي في الشات.`
+    ].join('\n');
   }
   const txt = [
     '**برومبت ربط Muse Squad Hub**',
@@ -2256,6 +2284,7 @@ function renderFeed(data) {
         </span>
       </div>
       <div>${formatMd(cleanContent, { groupId: state.activeGroup ? state.activeGroup.id : null, messageId: m.id })}</div>${media}
+      ${m.created_at ? `<div class="bubble-time">${escapeHtml(fmtMsgTime(m.created_at))}</div>` : ''}
       ${reassign ? `<button class="btn btn-sec btn-sm" style="margin-top:6px;" onclick="reassignTask('${reassign[1]}')">↪️ إعادة إسناد</button>` : ''}
       ${extractCodeBlocks(cleanContent).length ? `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;"><button class="btn btn-sec btn-sm" onclick="downloadCodes('${m.id}')">📦 ZIP</button><button class="btn btn-sec btn-sm" onclick="gistCodes('${m.id}')">Gist</button></div>` : ''}
     </div>`;
@@ -2754,6 +2783,9 @@ async function renderPushStatus() {
   try {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
+    if (sub && Notification.permission === 'granted') {
+      fetch('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json', ...pinHeaders() }, body: JSON.stringify(sub.toJSON()) }).catch(() => {});
+    }
     el.textContent = sub
       ? 'الإشعارات مفعّلة على الجهاز ده ✅'
       : (Notification.permission === 'denied'
@@ -2771,12 +2803,11 @@ async function enablePush() {
   if (!keyData.enabled || !keyData.public_key) return toast('مفاتيح الإشعارات لسه مش متظبطة على السيرفر');
   const reg = await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(keyData.public_key)
-    });
-  }
+  if (sub) { try { await sub.unsubscribe(); } catch (e) {} sub = null; }
+  sub = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlBase64ToUint8Array(keyData.public_key)
+  });
   await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify(sub.toJSON()) });
   renderPushStatus();
   toast('اتفعّلت الإشعارات على الجهاز ده 🔔');
@@ -3928,6 +3959,8 @@ async function reassignTaskTo(taskId, accountId) {
   await loadGroupFeed();
 }
 
+startAutoRefresh();
+renderPushStatus();
 loadAll();
 </script>
 </body>

@@ -257,7 +257,7 @@ function scopePromptText(acc = {}) {
     ? `الحساب مربوط لصاحبه «${scope.owner_name}»`
     : "الحساب مربوط لصاحبه";
   if (scope.link_mode === "notify_only") {
-    return `**وضع الحساب:** ${owner} — وضع «تنبيه فقط». بعد إنشاء الموصل وإدخال التوكن الآمن، راقب ping كل 20 ثانية ونبّه بوجود مهام جديدة فقط بدون سحب أو تنفيذ.`;
+    return `**وضع الحساب:** ${owner} — وضع «تنبيه فقط». بعد إنشاء الموصل وإدخال التوكن الآمن، راقب ping كل 5 ثوانٍ ونبّه بوجود مهام جديدة فقط بدون سحب أو تنفيذ.`;
   }
   return `**وضع الحساب:** ${owner} — وضع «تنفيذ بالمسار الآمن». مهام الرد النصي/الكودي بدون أثر خارجي (text_only_reply) تُنفّذ تلقائيًا وتُرفع على /complete، وأي فعل ذي أثر خارجي أو كارت سماح منصة يتوقف ويبلّغ /waiting-approval للموافقة.`;
 }
@@ -1157,11 +1157,12 @@ function buildSetupPrompt(origin, acc) {
     ].join("\n");
   } else {
     steps = [
-      `أريد ربطك بتطبيقي الشخصي Muse Squad Hub على ${origin} (ملف التعريف العام: ${origin}/.well-known/muse-hub.json).`,
+      `أريد ربطك بتطبيقي الشخصي Muse Squad Hub على ${origin} (ملف التعريف العام والمفاتيح العامة: ${origin}/.well-known/muse-hub.json).`,
       `0) التحقق من الملكية (لو احتجته): ادّيني أي مسار (مثلاً /verify-muse/ أو /.well-known/muse-verify.txt) ونص تحقق عشوائي، وأنا هنشره فورًا من إعدادات التطبيق لتتحقق منه بـ GET قبل إنشاء الموصل.`,
-      `1) الموصل والتوكن الآمن: أنشئ Custom Connector على ${origin}/api بمصادقة Authorization: Bearer، وافتح صفحة إدخال التوكن الآمنة عشان أحط التوكن بنفسي (التوكن مش مكتوب هنا ومش هيتلصق في الشات). صلاحيات الموصل محدودة بـ 4 مسارات بس: GET /api/accounts/${id}/next-task وPOST /api/tasks/{task_id}/complete وPOST /api/tasks/{task_id}/fail وPOST /api/tasks/{task_id}/waiting-approval. أنا هختار صلاحية الموصل بنفسي من كارت المنصة.`,
-      `2) Hook خفيف بصفر توكنز: أنشئ Hook (bash/curl -A "MuseSquadHub-Agent/1.0" بدون أسرار) يراقب ${origin}/ping/${id} كل 20 ثانية ويتابع version وpending. عند التفعيل الأول أو تغيّر version مع وجود pending > 0، اسحب من GET /api/accounts/${id}/next-task وارفع الرد على POST /api/tasks/{task_id}/complete.`,
-      `3) نطاق التنفيذ التلقائي الآمن: المهام التي تحمل execution_class: "text_only_reply" (قراءة النص/المرفق والرد بنص أو كود أو مراجعة أو خطة فقط، بدون أي أثر خارجي أو لمس حسابات/خدمات أخرى) نفّذها تلقائيًا وارفع الرد إلى /complete. أما أي فعل له أثر خارجي (حذف، دفع، نشر، دخول حساب آخر، أو ظهور كارت سماح منصة) فاقف عنده وبلّغ POST /api/tasks/{task_id}/waiting-approval واستنى موافقتي في الشات.`
+      `1) الموصل والتوكن الآمن: أنشئ Custom Connector على ${origin}/api بمصادقة Authorization: Bearer، وافتح صفحة إدخال التوكن الآمنة عشان أحط التوكن بنفسي (التوكن مش مكتوب هنا ومش هيتلصق في الشات). صلاحيات الموصل محدودة بـ 4 مسارات بس: GET /api/accounts/${id}/next-task وPOST /api/tasks/{task_id}/complete وPOST /api/tasks/{task_id}/fail وPOST /api/tasks/{task_id}/waiting-approval.`,
+      `2) التحقق من توقيع Ed25519 (حقول الـ JSON بالظبط بدون تخمين): اسحب المفاتيح العامة من ${origin}/.well-known/muse-hub.json داخل الحقل signing (مفتاح owner_device ومفتاح hub_delegation). كل مهمة في next-task بتيجي ومعاها كائن task.signature فيه الحقول: sig_b64 وsigner وcreated_at وexpires_at، والنص الموقّع موجود في task.signed_text بالصيغة الثابتة UTF-8 بفاصل سطر \\n واحد: muse-hub-task-v1 / task_id=<task.task_id> / account_id=<task.account_id> / created_at=<task.signature.created_at> / expires_at=<task.signature.expires_at> / signer=<task.signature.signer> / text=<task.signed_text>. تحقق من sig_b64 ومن إن الوقت الحالي قبل expires_at قبل قراءة المهمة، ولو التوقيع غلط أو منتهي ارفضها.`,
+      `3) Hook خفيف بصفر توكنز: أنشئ Hook (bash/curl -A "MuseSquadHub-Agent/1.0" بدون أسرار) يراقب ${origin}/ping/${id} كل 5 ثوانٍ ويتابع version وpending. عند التفعيل الأول أو تغيّر version مع وجود pending > 0، اسحب من GET /api/accounts/${id}/next-task ونفّذ الرد فورًا وارفعه على POST /api/tasks/{task_id}/complete داخل JSON بهذا الشكل بالظبط: {"result_md": "نص ردك الكامل"}. (لو pending=0 وطلبت منك تراجع مهمة معلّقة، هتلاقي أرقامها في active_in_progress داخل رد next-task).`,
+      `4) نطاق التنفيذ التلقائي الآمن: المهام الموقّعة التي تحمل execution_class: "text_only_reply" (بما فيها قراءة النصوص/الملفات في media_urls والرد بنص أو كود أو مراجعة أو خطة، وكذلك مهام role_ack الموقّعة من الهب) نفّذها تلقائيًا وارفع الرد في {"result_md": "..."}. أما أي فعل له أثر خارجي (حذف، دفع، نشر، إرسال إيميل، دخول حساب آخر، أو ظهور كارت سماح منصة) فاقف عنده وبلّغ POST /api/tasks/{task_id}/waiting-approval واستنى موافقتي في الشات.`
     ].join("\n");
   }
   const setup_prompt = [
