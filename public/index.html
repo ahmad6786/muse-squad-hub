@@ -82,7 +82,7 @@
   .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 50; display: none; align-items: flex-end; justify-content: center; }
   .modal-bg.open { display: flex; }
   .modal { background: #141418; border-top: 1px solid var(--border); border-radius: 20px 20px 0 0; width: 100%; max-width: 720px; max-height: 88vh; overflow-y: auto; padding: 18px 16px 28px; }
-  .toast { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); background: #22222c; border: 1px solid var(--accent); color: #fff; padding: 9px 16px; border-radius: 999px; font-size: 13px; z-index: 99; display: none; }
+  .toast { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); background: #22222c; border: 1px solid var(--accent); color: #fff; padding: 9px 16px; border-radius: 16px; font-size: 13px; line-height: 1.6; text-align: center; width: max-content; max-width: min(92vw, 560px); z-index: 99; display: none; }
   .media-thumb { max-width: 100%; border-radius: 10px; margin-top: 8px; border: 1px solid var(--border); }
   .btn-danger { background: rgba(239,68,68,0.14); color: #fca5a5; border: 1px solid rgba(239,68,68,0.45); }
   .compare-tabs { display: flex; gap: 6px; margin: 8px 0; }
@@ -663,12 +663,13 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
 
     <div class="card">
       <div class="title">🔐 رمز حماية التطبيق (Admin PIN)</div>
+      <div class="sub" style="margin-top:8px;line-height:1.7;">لو مسحت التطبيق أو غيّرت الجهاز: اكتب هنا <b>نفس الكود القديم</b> اللي حطيته قبل كده في Cloudflare باسم APP_ADMIN_PIN، وبعدين دوس «حفظ الكود المكتوب على الجهاز». إنشاء كود جديد لوحده مش هيشتغل، لأنه مش هيبقى زي اللي على السيرفر؛ الكود الجديد يشتغل بس لو بدّلته بنفسه في Cloudflare.</div>
       <label>رمز حماية التطبيق (Admin PIN - اختياري)</label>
-      <input id="admin-pin-input" type="password" placeholder="أدخل PIN لو مفعّل في Cloudflare" />
-      <button class="btn btn-primary" style="margin-top:10px;" onclick="generatePin()">أنشئ كود سري عشوائي</button>
-      <div class="sub" style="margin-top:8px;line-height:1.7;">الكود بيتولد على جهازك وبيتحفظ عليه. انسخه وحطه في Cloudflare ← Workers ← muse-squad-hub ← Settings ← Variables and Secrets باسم APP_ADMIN_PIN، وبعدها البرنامج هيستخدمه تلقائيًا.</div>
+      <input id="admin-pin-input" type="password" placeholder="اكتب نفس الكود القديم (APP_ADMIN_PIN)" />
+      <button class="btn btn-primary" style="margin-top:10px;width:100%;" onclick="savePin()">حفظ الكود المكتوب على الجهاز</button>
+      <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="generatePin()">أنشئ كود سري عشوائي جديد (لتبديله في Cloudflare بس)</button>
+      <div class="sub" style="margin-top:8px;line-height:1.7;">الكود الجديد بيتولد على جهازك وبيتحفظ عليه، لكنه مش هيشتغل لوحده: لازم تنسخه وتبدّله بنفسه في Cloudflare ← Workers ← muse-squad-hub ← Settings ← Variables and Secrets باسم APP_ADMIN_PIN، وبعدها البرنامج هيستخدمه تلقائيًا.</div>
       <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="copyPin()">نسخ الكود</button>
-      <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="savePin()">حفظ الكود المكتوب على الجهاز</button>
       <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="clearPin()">مسح الكود المحفوظ من الجهاز</button>
       <div class="sub" id="pin-status" style="margin-top:8px;"></div>
       <div class="sub" style="margin-top:10px;">رابط السيرفر الحالي: <b id="base-url-text"></b></div>
@@ -1058,23 +1059,56 @@ function toggleAutoRefresh() {
     toast('التحديث التلقائي شغال كل 5 ثوانٍ');
   }
 }
+let _pin401ShownAt = 0;
+const ADMIN_PIN_401_MSG = '🔐 رمز الحماية (Admin PIN) ناقص أو غلط على الجهاز ده. اكتب نفس الكود القديم من الإعدادات ← 🔔 الإشعارات والأمان ← 🔐 رمز حماية التطبيق (Admin PIN)، ودوس «حفظ الكود المكتوب على الجهاز». ما تنشئش كود جديد إلا لو هتبدّله بنفسه في Cloudflare (APP_ADMIN_PIN)، لأن الكود الجديد لوحده مش هيشتغل.';
+function isAdminPin401(status, errorText) {
+  return status === 401 && /Admin PIN|رمز الحماية/.test(String(errorText || ''));
+}
+function handleAdminPin401(status, errorText) {
+  if (!isAdminPin401(status, errorText)) return false;
+  const now = Date.now();
+  if (now - _pin401ShownAt < 30000) return true;
+  _pin401ShownAt = now;
+  toast(ADMIN_PIN_401_MSG, 9000);
+  const pane = document.getElementById('setpane-notify');
+  const view = document.getElementById('view-settings');
+  const alreadyThere = Boolean(pane && view && pane.classList.contains('active') && view.classList.contains('active'));
+  if (!alreadyThere) {
+    try { switchTab('settings'); switchSettingsTab('notify'); } catch (e) {}
+    setTimeout(() => {
+      const inp = document.getElementById('admin-pin-input');
+      if (inp) { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); inp.focus({ preventScroll: true }); }
+    }, 350);
+  }
+  return true;
+}
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...pinHeaders(), ...(opts.headers || {}) } });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { toast(data.error || 'حدث خطأ'); throw new Error(data.error || 'err'); }
+  if (!res.ok) {
+    if (handleAdminPin401(res.status, data.error)) throw new Error(ADMIN_PIN_401_MSG);
+    toast(data.error || 'حدث خطأ'); throw new Error(data.error || 'err');
+  }
+  _pin401ShownAt = 0;
   return data;
 }
 async function apiQuiet(path) {
   try {
     const res = await fetch(path, { headers: { 'Content-Type': 'application/json', ...pinHeaders() } });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      handleAdminPin401(res.status, data.error);
+      return null;
+    }
     return await res.json().catch(() => null);
   } catch (e) { return null; }
 }
-function toast(msg) {
+let _toastTimer = null;
+function toast(msg, ms = 2600) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.style.display = 'block';
-  setTimeout(() => t.style.display = 'none', 2600);
+  if (_toastTimer) clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => t.style.display = 'none', ms);
 }
 function copyText(txt) {
   navigator.clipboard.writeText(txt).then(() => toast('تم النسخ بنجاح ✓'));
@@ -1260,6 +1294,7 @@ function savePin() {
   const v = document.getElementById('admin-pin-input').value.trim();
   if (v) localStorage.setItem('muse_hub_pin', v); else localStorage.removeItem('muse_hub_pin');
   renderPinStatus();
+  _pin401ShownAt = 0;
   toast(v ? 'اتحفظ الكود على الجهاز ✓ مش هيتطلب كل مرة' : 'اتمسح الكود من الجهاز');
   loadAll();
 }
@@ -2391,7 +2426,7 @@ async function handleFileUpload(e) {
   const fd = new FormData(); fd.append('file', file);
   const res = await fetch('/api/media/upload', { method: 'POST', headers: pinHeaders(), body: fd });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) return toast(data.error || 'فشل الرفع');
+  if (!res.ok) { if (!handleAdminPin401(res.status, data.error)) toast(data.error || 'فشل الرفع'); return; }
   state.pendingMedia.push(data.url);
   updateAttachPreview(file.name + (data.storage === 'gdrive' ? ' (Google Drive)' : ''));
   toast('تم رفع الملف ✓');
@@ -2417,7 +2452,7 @@ async function toggleVoice() {
       if (res.ok && data.text) {
         document.getElementById('msg-input').value = data.text;
         toast('تم تفريغ الفويس ✓ راجعه واضغط إرسال');
-      } else { toast(data.error || 'أضف مفتاح Gemini مفعّل به تفريغ الفويس'); }
+      } else if (!handleAdminPin401(res.status, data.error)) { toast(data.error || 'أضف مفتاح Gemini مفعّل به تفريغ الفويس'); }
     };
     state.mediaRecorder.start(); btn.classList.add('rec'); toast('جاري التسجيل... اضغط المايك للإيقاف');
   } catch (err) { toast('اسمح بصلاحية الميكروفون من المتصفح'); }
@@ -3378,7 +3413,7 @@ async function openSearchGroup(groupId) {
 // ---- Backup export/import ----
 async function exportBackup() {
   const res = await fetch('/api/backup/export', { headers: pinHeaders() });
-  if (!res.ok) { const d = await res.json().catch(() => ({})); return toast(d.error || 'فشل التصدير'); }
+  if (!res.ok) { const d = await res.json().catch(() => ({})); if (!handleAdminPin401(res.status, d.error)) toast(d.error || 'فشل التصدير'); return; }
   const blob = await res.blob();
   saveBlob(blob, 'muse-squad-backup-' + new Date().toISOString().slice(0, 10) + '.json');
   toast('اتنزّلت النسخة الاحتياطية ✓ المفاتيح السرية مش فيها');
@@ -3393,7 +3428,7 @@ async function importBackup(e) {
   if (!confirm('هيتم استيراد النسخة دي على السيرفر. المفاتيح السرية مش في النسخة ولازم تعيد إدخالها/ربطها بعد الاستيراد. متأكد؟')) return;
   const res = await fetch('/api/backup/import', { method: 'POST', headers: { 'Content-Type': 'application/json', ...pinHeaders() }, body: text });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) return toast(data.error || 'فشل الاستيراد');
+  if (!res.ok) { if (!handleAdminPin401(res.status, data.error)) toast(data.error || 'فشل الاستيراد'); return; }
   toast('اتستوردت النسخة ✓ أعد إدخال المفاتيح السرية وربط الحسابات');
   await loadAll();
 }
@@ -3860,6 +3895,7 @@ function openGithubPicker() {
 async function githubGet(path) {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json', ...pinHeaders() } });
   const data = await res.json().catch(() => ({}));
+  if (!res.ok) handleAdminPin401(res.status, data.error);
   return { ok: res.ok, status: res.status, data };
 }
 async function fetchGithubTree() {
