@@ -976,6 +976,7 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
       <button class="btn btn-sec" id="setup-scope-btn" style="margin-top:8px;width:100%;display:none;" onclick="openScopeModal(state.setupAccountId)">🧪 مراجعة عينات السماح والموافقة</button>
     </div>
     <textarea id="setup-text" rows="12" readonly style="direction:rtl;font-size:12px;"></textarea>
+    <button class="btn" id="setup-native-open-btn" style="width:100%;margin-top:10px;display:none;background:#10b981;color:#fff;font-weight:700;" onclick="nativeOpenFromSetupModal()">📱 افتح Muse وسجّل دخول واربط فورًا</button>
     <button class="btn btn-primary" id="setup-copy-btn" style="margin-top:10px;" onclick="copyText(document.getElementById('setup-text').value)">📋 نسخ برومبت الربط بالكامل</button>
     <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="openVerifyFromSetup()">🛡️ لو طلب تحقق ملكية السيرفر (نشر فوري)</button>
     <button class="btn btn-sec" id="setup-listener-btn" style="margin-top:8px;width:100%;display:none;" onclick="copyListenerScript()">💻 نسخ سكريبت الـ Listener للابتوب</button>
@@ -1236,8 +1237,14 @@ function showSetupModal(opts) {
   renderSetupText();
   const tokWrap = document.getElementById('setup-token-wrap');
   const tok = document.getElementById('setup-token');
+  state.setupToken = opts.token || '';
   if (opts.token) { tok.value = opts.token; tokWrap.style.display = 'block'; }
   else { tok.value = ''; tokWrap.style.display = 'none'; }
+  const natBtn = document.getElementById('setup-native-open-btn');
+  if (natBtn) {
+    const isMuseAcc = scopeData && (scopeData.provider === 'muse' || !scopeData.provider);
+    natBtn.style.display = (isNativeHub() && state.setupAccountId && isMuseAcc) ? 'block' : 'none';
+  }
   document.getElementById('modal-setup').classList.add('open');
 }
 function switchTab(tab) {
@@ -1551,13 +1558,15 @@ function agentCardHtml(a) {
     <div class="card" style="margin-bottom:8px;background:#111115;">
       <div class="card-row">
         <div>
-          <div class="title">${providerIcon[a.provider] || '🤖'} ${escapeHtml(a.label)} ${hbBadge(a)} ${a.role_template ? `<span class="pill pill-purple">${escapeHtml(roleTitle(a.role_template))}</span>` : '<span class="pill pill-amber">🕐 لسه من غير وظيفة</span>'}</div>
+          <div class="title">${providerIcon[a.provider] || '🤖'} ${escapeHtml(a.label)} ${hbBadge(a)} ${(isNativeHub() && a.provider === 'muse' && nativeHasProfile(a.id)) ? '<span class="pill pill-green">📱 معزول</span>' : ''} ${a.role_template ? `<span class="pill pill-purple">${escapeHtml(roleTitle(a.role_template))}</span>` : '<span class="pill pill-amber">🕐 لسه من غير وظيفة</span>'}</div>
           <div class="sub">${a.provider.toUpperCase()}${a.local_tool ? ' · ' + escapeHtml(a.local_tool) : ''}${a.provider === 'claude_cloud' ? (a.trigger_url ? ' · Trigger مضبوط' : ' · من غير Trigger URL') : ''} · Ping v${a.ping_version} · <code style="font-size:11px;opacity:.85;">${escapeHtml(a.id)}</code></div>
           ${accountGroupsHtml(a.groups)}
           ${stallHtml(a.stall)}
           ${connectionTestHtml(a, 'agents')}
         </div>
         <span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+          ${(isNativeHub() && a.provider === 'muse') ? `<button class="btn btn-sm" style="background:#8B5CF6;color:#fff;" onclick="nativeOpenMuseFor('${a.id}')">${nativeHasProfile(a.id) ? '🌐 فتح / ربط Muse' : '📱 دخول وربط Muse'}</button>` : ''}
+          ${(isNativeHub() && a.provider === 'muse' && nativeHasProfile(a.id)) ? `<button class="btn btn-sec btn-sm" onclick="nativeWakeOne('${a.id}')">⚡ إيقاظ</button>` : ''}
           <button class="btn btn-sec btn-sm" onclick="showAgentSetup('${a.id}')">📋 برومبت الربط</button>
           <button class="btn btn-sec btn-sm" onclick="openScopeModal('${a.id}')">🧪 عينات السماح</button>
           ${a.role_template ? `<button class="btn btn-sec btn-sm" onclick="showRolePrompt('${a.id}')">📋 برومبت الوظيفة</button>` : ''}
@@ -2712,7 +2721,10 @@ async function sendMessage() {
     const data = await api(`/api/groups/${state.activeGroup.id}/messages`, { method: 'POST', body: JSON.stringify(payload) });
     state.pendingMedia = [];
     document.getElementById('attach-preview').style.display = 'none';
-    if (data && data.routed_to) {
+    const wokeNames = autoWakeSleepingMuseTargets(state.selectedTargets);
+    if (wokeNames.length) {
+      toast('⚡ جاري إيقاظ ' + wokeNames.join('، ') + ' في الخلفية...');
+    } else if (data && data.routed_to) {
       toast('🧠 اتوجّهت تلقائيًا إلى: ' + data.routed_to + (data.route_reason ? ' — ' + data.route_reason : ''));
     } else {
       toast('تم الإرسال وإيقاظ الوكلاء ✓');
@@ -4120,6 +4132,98 @@ async function reassignTaskTo(taskId, accountId) {
 startAutoRefresh();
 renderPushStatus();
 loadAll();
+
+// ===== NATIVE ANDROID BRIDGE (MuseHubNative) =====
+function isNativeHub() {
+  return typeof window.MuseHubNative !== 'undefined' && window.MuseHubNative !== null;
+}
+function nativeLinkedProfiles() {
+  if (!isNativeHub()) return [];
+  try { return JSON.parse(window.MuseHubNative.getLinkedProfilesJson() || '[]') || []; }
+  catch (e) { return []; }
+}
+function nativeHasProfile(accountId) {
+  return nativeLinkedProfiles().some(p => p.hubAccountId === accountId);
+}
+function buildMuseV1PromptForAccount(a) {
+  const url = state.appUrl || location.origin;
+  const notifyOnly = a.link_mode === 'notify_only';
+  const steps = [
+    `أريد ربطك بتطبيقي الشخصي Muse Squad Hub على ${url} بحساب ${a.id} (ملف التعريف والمفاتيح العامة: ${url}/.well-known/muse-hub.json) باستخدام البروتوكول النظيف V1 وHook بصفر توكنز وقت الخمول.`,
+    `0) التحقق من الملكية (لو احتجته): ادّيني أي مسار (مثلاً /verify-muse/ أو /.well-known/muse-verify.txt) ونص تحقق عشوائي، وأنا هنشره فورًا من إعدادات التطبيق لتتحقق منه بـ GET قبل إنشاء الموصل.`,
+    `1) الموصل والتوكن الآمن (Vault فقط): أنشئ Custom Connector على ${url} بمصادقة Authorization: Bearer (أو X-API-Key)، وافتح صفحة إدخال التوكن الآمنة عشان أحط التوكن بنفسي (التوكن مش مكتوب هنا ومش هيتلصق في الشات). صلاحيات الموصل محدودة بـ 5 مسارات بس: POST /v1/agent/tasks/claim وPOST /v1/agent/tasks/{task_id}/result وPOST /api/tasks/{task_id}/delegate وGET /api/media/{media_id} وGET /.well-known/muse-hub.json.`,
+    `2) Hook خفيف بصفر توكنز (Peek فقط — ممنوع Cron): أنشئ Hook (bash/curl -A "MuseSquadHub-Agent/1.0" بدون أي أسرار) يفحص GET ${url}/ping/${a.id} كل 5 ثوانٍ ويتابع pending وnext_task_id. الـ Hook يعمل peek فقط وما يعملش claim أبدًا، ويحفظ marker محلي لـ next_task_id لمدة دقيقتين (TTL 120s) عشان ما يصحّيش worker تاني لنفس المهمة.`,
+    `3) الـ Worker Prompt (State Machine ثابتة): أول ما يصحى يعمل POST /v1/agent/tasks/claim (السيرفر بيديك Lease لمدة 120 ثانية مع task_id وlease_token وinstruction وgroup_context وsignature). لو مفيش مهمة اخرج فورًا. تحقق من توقيع Ed25519 (المفاتيح العامة في /.well-known/muse-hub.json داخل signing). نفّذ المطلوب في instruction مباشرة (واقرأ group_context لمعرفة أعضاء الجروب) بدون بحث ذاكرة أو ويب إلا لو المهمة طلبت ده.`,
+    `4) رفع النتيجة (Endpoint موحّد): ارفع الرد على POST /v1/agent/tasks/{task_id}/result داخل JSON بهذا الشكل بالظبط: {"status": "completed", "result_md": "نص ردك الكامل", "lease_token": "<lease_token>"}. أما لو احتجت approval أو أي فعل له أثر خارجي، فابعت فورًا {"status": "failed", "error_code": "approval_required", "lease_token": "<lease_token>"} بدل ما تعلّق.`
+  ].join('\n');
+  return [
+    '**برومبت ربط Muse Squad Hub**',
+    a.owner_name ? `صاحب الحساب: ${a.owner_name}` : '',
+    notifyOnly ? 'وضع الحساب: «تنبيه فقط»' : 'وضع الحساب: «تنفيذ تلقائي للمسار الآمن (text_only_reply)»',
+    steps
+  ].filter(Boolean).join('\n\n');
+}
+function nativeOpenMuseFor(accountId) {
+  if (!isNativeHub()) return toast('افتح التطبيق المدمج على الأندرويد لاستخدام هذه الميزة');
+  const a = state.agents.find(x => x.id === accountId);
+  if (!a) return;
+  const prompt = buildMuseV1PromptForAccount(a);
+  window.MuseHubNative.openMuseLogin(a.id, a.label || a.id, prompt, '');
+}
+function nativeOpenFromSetupModal() {
+  if (!isNativeHub() || !state.setupAccountId) return;
+  const a = state.agents.find(x => x.id === state.setupAccountId);
+  const label = a ? a.label : state.setupAccountId;
+  const prompt = state.setupOriginalText || (a ? buildMuseV1PromptForAccount(a) : '');
+  const tok = state.setupToken || '';
+  closeModals();
+  window.MuseHubNative.openMuseLogin(state.setupAccountId, label, prompt, tok);
+}
+function nativeWakeOne(accountId) {
+  if (!isNativeHub()) return;
+  const a = state.agents.find(x => x.id === accountId);
+  const label = a ? a.label : accountId;
+  const ok = window.MuseHubNative.wakeAccount(accountId, label);
+  toast(ok ? ('⚡ جاري إيقاظ ' + label + ' في الخلفية...') : ('سجّل دخول ' + label + ' داخل التطبيق أولًا'));
+}
+function autoWakeSleepingMuseTargets(selectedTargets) {
+  if (!isNativeHub() || !state.activeGroup) return [];
+  const members = (state.activeGroup.members || []).filter(m => m.member_type === 'agent');
+  const targetIds = (selectedTargets && selectedTargets.length)
+    ? selectedTargets.map(t => t.id || t)
+    : members.map(m => m.member_id);
+  const now = Date.now();
+  const woke = [];
+  for (const id of targetIds) {
+    const a = state.agents.find(x => x.id === id && x.provider === 'muse');
+    if (!a) continue;
+    const lastMs = a.last_seen ? Date.parse(a.last_seen) : 0;
+    const isAsleep = !lastMs || (now - lastMs) > 25000;
+    if (isAsleep && nativeHasProfile(a.id)) {
+      try {
+        if (window.MuseHubNative.wakeAccount(a.id, a.label || a.id)) woke.push(a.label || a.id);
+      } catch (e) {}
+    }
+  }
+  return woke;
+}
+window.addEventListener('muse-native-resume', () => {
+  try { renderAccounts(); } catch (e) {}
+});
+document.addEventListener('DOMContentLoaded', () => {
+  if (isNativeHub()) {
+    const setView = document.getElementById('view-settings');
+    if (setView && !document.getElementById('native-settings-card')) {
+      const div = document.createElement('div');
+      div.id = 'native-settings-card';
+      div.className = 'card';
+      div.style.marginBottom = '10px';
+      div.innerHTML = '<div class="card-row"><div><div class="title">📱 التطبيق المدمج (Multi-Profile &amp; Wake)</div><div class="sub">إدارة حسابات Muse المعزولة، رابط الهب، والتحديثات</div></div><button class="btn btn-sm" style="background:#8B5CF6;color:#fff;" onclick="window.MuseHubNative.openNativeSettings()">فتح الإعدادات</button></div>';
+      setView.insertBefore(div, setView.firstChild);
+    }
+  }
+});
+
 </script>
 </body>
 </html>
