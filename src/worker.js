@@ -2109,6 +2109,13 @@ export default {
         download_url: String(u).startsWith("http") ? String(u) : `${origin}${u}`
       }));
 
+      // The V1 prompt tells the agent to auto-run signed tasks that
+      // carry execution_class "text_only_reply" and to report
+      // approval_required for anything else. The claim response must
+      // therefore carry the classification (top level and inside
+      // scope, like the legacy next-task response) or every ordinary
+      // chat task looks unclassified and gets bounced as a failure.
+      const scopeMeta = taskScopeMetadata(acc, groupRole, task);
       return json({
         schema_version: 1,
         task_id: task.id,
@@ -2124,6 +2131,9 @@ export default {
         signature: sigObj,
         group_context: groupContext,
         attachments,
+        execution_class: scopeMeta.execution_class,
+        task_kind: scopeMeta.task_kind,
+        scope: scopeMeta,
         output: { format: "markdown", max_chars: 8000 },
         permissions: { tools: ["none"], external_actions: false }
       }, 200, { "Cache-Control": "no-store" });
@@ -2162,22 +2172,29 @@ export default {
         return "";
       };
 
-      if (status === "waiting_approval" || (status === "failed" && body.error && body.error.code === "approval_required")) {
-        const reason = pickText(body.error?.message, body.reason, body.output_text, "محتاجة موافقتك قبل التنفيذ");
+      // The V1 prompt teaches the flat shape
+      // {"status":"failed","error_code":"approval_required"} while
+      // other clients nest it as error:{code,message}. Accept both,
+      // or an approval stop is misrecorded as a generic tool_error
+      // failure with no reason.
+      const errCode = String(body.error?.code || body.error_code || body.code || "").trim();
+      const errText = pickText(body.error?.message, body.error_message, body.reason, body.output_text, body.message);
+      if (status === "waiting_approval" || ((status === "failed" || status === "error") && errCode === "approval_required")) {
+        const reason = errText || "محتاجة موافقتك قبل التنفيذ";
         await env.DB.prepare("UPDATE tasks SET waiting_approval_at = ?, waiting_reason = ?, updated_at = ? WHERE id = ?")
           .bind(now, reason, now, taskId).run();
         return json({ ok: true, task_id: taskId, status: "waiting_approval" });
       }
 
-      if (status === "failed") {
-        const errCode = String(body.error?.code || "tool_error");
-        const errMsg = pickText(body.error?.message, body.reason, body.output_text, "فشلت المهمة");
+      if (status === "failed" || status === "error") {
+        const failCode = errCode || "tool_error";
+        const errMsg = errText || "فشلت المهمة";
         await env.DB.prepare(
           "UPDATE tasks SET status = 'failed', result_md = ?, lease_until = '', waiting_approval_at = '', waiting_reason = '', updated_at = ? WHERE id = ?"
-        ).bind(`⚠️ [${errCode}] ${errMsg}`, now, taskId).run();
+        ).bind(`⚠️ [${failCode}] ${errMsg}`, now, taskId).run();
         await env.DB.prepare(
           "INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, task_id, thread_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)"
-        ).bind(uid("msg"), task.group_id, "system", "تنبيه تعطل", `⚠️ المهمة «${task.title}» فشلت (${errCode}): ${errMsg}`, "[]", taskId, task.thread_id || "", now).run();
+        ).bind(uid("msg"), task.group_id, "system", "تنبيه تعطل", `⚠️ المهمة «${task.title}» فشلت (${failCode}): ${errMsg}`, "[]", taskId, task.thread_id || "", now).run();
         return json({ ok: true, task_id: taskId, status: "failed" });
       }
 
