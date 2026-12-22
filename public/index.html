@@ -53,7 +53,7 @@
   .chat-tasks-strip { margin-bottom: 8px; }
   .chat-tasks-strip summary { list-style: none; cursor: pointer; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 7px 11px; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .chat-tasks-strip summary::-webkit-details-marker { display: none; }
-  .chat-wrap { display: flex; flex-direction: column; gap: 8px; padding-bottom: 96px; }
+  .chat-wrap { display: flex; flex-direction: column; gap: 10px; padding-bottom: 170px; }
   .bubble { padding: 9px 13px; border-radius: 16px; line-height: 1.5; font-size: 14px; white-space: normal; word-break: break-word; width: fit-content; }
   .bubble-body { white-space: pre-wrap; margin: 0; }
   .bubble-user { background: var(--accent); color: #fff; align-self: flex-start; max-width: 82%; border-bottom-right-radius: 4px; }
@@ -330,6 +330,56 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
 }
 .bottom-nav button > *, .bottom-nav .nav-btn > * { pointer-events: none; }
 
+
+/* ===== STICKY CHAT HEADER & BUBBLE SPACING FIX ===== */
+.chat-header {
+  position: sticky !important;
+  top: 62px;
+  z-index: 15 !important;
+  background: rgba(14,14,14,0.96);
+  backdrop-filter: blur(10px);
+  margin: -4px -14px 8px;
+  padding: 8px 14px !important;
+}
+.bubble-icons { gap: 8px !important; }
+.bubble-ic { padding: 4px 6px !important; min-width: 28px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; }
+
+
+/* ===== @MENTION POPUP MENU ===== */
+.mention-menu {
+  display: none;
+  max-width: 720px;
+  margin: 0 auto 6px;
+  background: #181820;
+  border: 1px solid rgba(139,92,246,0.45);
+  border-radius: 14px;
+  padding: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+  box-shadow: 0 -8px 24px rgba(0,0,0,0.55);
+}
+.mention-menu.open { display: block; }
+.mention-item {
+  width: 100%;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.mention-item:active, .mention-item:hover { background: rgba(139,92,246,0.18); }
+.mention-item > * { pointer-events: none; }
+
 </style>
 </head>
 <body>
@@ -364,6 +414,7 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
   </div>
 
     <div class="chat-quick-bar">
+    <button type="button" class="qpill" onclick="openMentionMenu()">@ منشن</button>
     <button type="button" class="qpill" onclick="openGroupModal(state.activeGroup && state.activeGroup.id)">👥 الأدوار</button>
     <button type="button" class="qpill" onclick="openMemoryModal()">📌 الذاكرة</button>
     <button type="button" class="qpill" id="quick-starred-btn" onclick="toggleStarredFilter()">⭐ المفضلة</button>
@@ -378,11 +429,12 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
 
   <div class="composer">
     <div id="attach-preview" class="sub" style="max-width:720px;margin:0 auto 6px;display:none;"></div>
+    <div id="mention-menu" class="mention-menu"></div>
     <div id="composer-active-bar" class="composer-active-bar"></div>
     <div class="composer-row">
       <input type="file" id="file-input" style="display:none" onchange="handleFileUpload(event)" />
       <button class="icon-btn" title="أدوات الرسالة والمرفقات" aria-label="أدوات الرسالة" onclick="openComposerTools()">➕</button>
-      <textarea id="msg-input" rows="1" placeholder="اكتب رسالتك..." oninput="autoGrowInput(this)"></textarea>
+      <textarea id="msg-input" rows="1" placeholder="اكتب رسالتك..." oninput="handleMentionInput(this);autoGrowInput(this)"></textarea>
       <button class="icon-btn" id="mic-btn" title="تسجيل فويس" aria-label="فويس" onclick="toggleVoice()">🎤</button>
       <button class="icon-btn" style="background:var(--accent);border-color:var(--accent);" title="إرسال" aria-label="إرسال" onclick="sendMessage()">➤</button>
     </div>
@@ -1491,7 +1543,7 @@ async function refreshConnectionStatuses(force) {
   } catch (e) {}
   connRefreshBusy = false;
 }
-setInterval(() => refreshConnectionStatuses(false), 10000);
+setInterval(() => { if (!document.hidden && document.getElementById('view-accounts')?.classList.contains('active')) refreshConnectionStatuses(false); }, 45000);
 
 function agentCardHtml(a) {
   const providerIcon = { muse: '🟣', instinct: '🟢', local_cli: '💻', claude_cloud: '☁️' };
@@ -1710,7 +1762,7 @@ function showAgentSetup(id) {
     steps = [
       `أريد ربطك بتطبيقي الشخصي Muse Squad Hub على ${url} (ملف التعريف العام والمفاتيح العامة: ${url}/.well-known/muse-hub.json).`,
       `0) التحقق من الملكية (لو احتجته): ادّيني أي مسار (مثلاً /verify-muse/ أو /.well-known/muse-verify.txt) ونص تحقق عشوائي، وأنا هنشره فورًا من إعدادات التطبيق لتتحقق منه بـ GET قبل إنشاء الموصل.`,
-      `1) الموصل والتوكن الآمن: أنشئ Custom Connector على ${url}/api بمصادقة Authorization: Bearer، وافتح صفحة إدخال التوكن الآمنة عشان أحط التوكن بنفسي (التوكن مش مكتوب هنا ومش هيتلصق في الشات). صلاحيات الموصل محدودة بـ 4 مسارات بس: GET /api/accounts/${a.id}/next-task وPOST /api/tasks/{task_id}/complete وPOST /api/tasks/{task_id}/fail وPOST /api/tasks/{task_id}/waiting-approval.`,
+      `1) الموصل والتوكن الآمن: أنشئ Custom Connector على ${url}/api بمصادقة Authorization: Bearer، وافتح صفحة إدخال التوكن الآمنة عشان أحط التوكن بنفسي (التوكن مش مكتوب هنا ومش هيتلصق في الشات). صلاحيات الموصل محدودة بـ 5 مسارات بس: GET /api/accounts/${a.id}/next-task وPOST /api/tasks/{task_id}/complete وPOST /api/tasks/{task_id}/fail وPOST /api/tasks/{task_id}/waiting-approval وPOST /api/tasks/{task_id}/delegate (لتوزيع المهام على أعضاء الجروب لما تكون قائد).`,
       `2) التحقق من توقيع Ed25519 (حقول الـ JSON بالظبط بدون تخمين): اسحب المفاتيح العامة من ${url}/.well-known/muse-hub.json داخل الحقل signing (مفتاح owner_device ومفتاح hub_delegation). كل مهمة في next-task بتيجي ومعاها كائن task.signature فيه الحقول: sig_b64 وsigner وcreated_at وexpires_at، والنص الموقّع موجود في task.signed_text بالصيغة الثابتة UTF-8 بفاصل سطر \\n واحد: muse-hub-task-v1 / task_id=<task.task_id> / account_id=<task.account_id> / created_at=<task.signature.created_at> / expires_at=<task.signature.expires_at> / signer=<task.signature.signer> / text=<task.signed_text>. تحقق من sig_b64 ومن إن الوقت الحالي قبل expires_at قبل قراءة المهمة، ولو التوقيع غلط أو منتهي ارفضها.`,
       `3) Hook خفيف بصفر توكنز: أنشئ Hook (bash/curl -A "MuseSquadHub-Agent/1.0" بدون أسرار) يراقب ${url}/ping/${a.id} كل 5 ثوانٍ ويتابع version وpending. عند التفعيل الأول أو تغيّر version مع وجود pending > 0، اسحب من GET /api/accounts/${a.id}/next-task ونفّذ الرد فورًا وارفعه على POST /api/tasks/{task_id}/complete داخل JSON بهذا الشكل بالظبط: {"result_md": "نص ردك الكامل"}. (لو pending=0 وطلبت منك تراجع مهمة معلّقة، هتلاقي أرقامها في active_in_progress داخل رد next-task).`,
       `4) نطاق التنفيذ التلقائي الآمن: المهام الموقّعة التي تحمل execution_class: "text_only_reply" (بما فيها قراءة النصوص/الملفات في media_urls والرد بنص أو كود أو مراجعة أو خطة، وكذلك مهام role_ack الموقّعة من الهب) نفّذها تلقائيًا وارفع الرد في {"result_md": "..."}. أما أي فعل له أثر خارجي (حذف، دفع، نشر، إرسال إيميل، دخول حساب آخر، أو ظهور كارت سماح منصة) فاقف عنده وبلّغ POST /api/tasks/{task_id}/waiting-approval واستنى موافقتي في الشات.`
@@ -2536,6 +2588,112 @@ async function copySigningPromptForMuse() {
   } catch (e) {
     toast('تعذر نسخ المفاتيح: ' + e.message);
   }
+}
+
+
+// ===== @MENTION MEMBERS & @الكل =====
+function getGroupMentionOptions() {
+  const g = state.activeGroup;
+  if (!g) return [];
+  const opts = [];
+  const seen = new Set();
+  const memberTargets = [];
+  const pushAcc = (id, type, roleLabel) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const acc = (state.agents || []).find(a => a.id === id);
+    const label = acc ? acc.label : id;
+    const tType = type || (acc ? acc.provider : 'muse');
+    const targetVal = tType + ':' + id;
+    memberTargets.push(targetVal);
+    opts.push({ key: targetVal, label, role: roleLabel, icon: roleLabel === 'قائد' ? '👑' : '🤖', targets: [targetVal] });
+  };
+  if (g.leader_id) pushAcc(g.leader_id, g.leader_type, 'قائد');
+  if (g.advisor_id) pushAcc(g.advisor_id, g.advisor_type, 'مستشار');
+  for (const m of (g.members || [])) {
+    pushAcc(m.member_id || m.id, m.member_type || m.type, m.group_role === 'leader' ? 'قائد' : (m.role_title || 'مساعد'));
+  }
+  const allTargets = memberTargets.length ? memberTargets : ['LEADER'];
+  return [
+    { key: 'ALL', label: 'الكل', role: `كل الأعضاء (${allTargets.length})`, icon: '📢', targets: allTargets },
+    { key: 'LEADER', label: 'القائد', role: 'قائد الجروب', icon: '👑', targets: ['LEADER'] },
+    ...opts
+  ];
+}
+
+function renderMentionMenu(query = '') {
+  const menu = document.getElementById('mention-menu');
+  if (!menu) return;
+  const q = String(query || '').trim().toLowerCase();
+  const items = getGroupMentionOptions().filter(o =>
+    !q || o.label.toLowerCase().includes(q) || o.role.toLowerCase().includes(q)
+  );
+  if (!items.length) {
+    menu.classList.remove('open');
+    return;
+  }
+  menu.innerHTML = items.map((o, idx) => `
+    <button type="button" class="mention-item" onclick="applyMention(${idx}, '${escapeHtml(q)}')">
+      <span>${o.icon} @${escapeHtml(o.label)}</span>
+      <span class="sub" style="margin:0;">${escapeHtml(o.role)}</span>
+    </button>
+  `).join('');
+  menu.classList.add('open');
+}
+
+function openMentionMenu() {
+  const input = document.getElementById('msg-input');
+  if (!input) return;
+  if (!input.value.endsWith('@')) {
+    input.value = (input.value ? input.value.trimEnd() + ' ' : '') + '@';
+  }
+  input.focus();
+  renderMentionMenu('');
+}
+
+function handleMentionInput(el) {
+  const menu = document.getElementById('mention-menu');
+  if (!menu || !el) return;
+  const val = el.value.slice(0, el.selectionStart || el.value.length);
+  const m = /(?:^|\s)@([^\s@]*)$/.exec(val);
+  if (!m) {
+    menu.classList.remove('open');
+    return;
+  }
+  renderMentionMenu(m[1] || '');
+}
+
+function applyMention(idx, query = '') {
+  const input = document.getElementById('msg-input');
+  const menu = document.getElementById('mention-menu');
+  const q = String(query || '').trim().toLowerCase();
+  const items = getGroupMentionOptions().filter(o =>
+    !q || o.label.toLowerCase().includes(q) || o.role.toLowerCase().includes(q)
+  );
+  const picked = items[idx];
+  if (!picked || !input) return;
+  const pos = input.selectionStart || input.value.length;
+  const before = input.value.slice(0, pos);
+  const after = input.value.slice(pos);
+  const replacedBefore = before.replace(/(?:^|\s)@[^\s@]*$/, (match) => {
+    const lead = match.startsWith(' ') ? ' ' : '';
+    return lead + '@' + picked.label + ' ';
+  });
+  input.value = replacedBefore + after;
+  if (picked.key === 'ALL' || picked.key === 'LEADER') {
+    state.selectedTargets = [...picked.targets];
+  } else {
+    const cur = (state.selectedTargets || []).filter(t => t !== 'LEADER' && t !== 'AUTO');
+    for (const t of picked.targets) {
+      if (!cur.includes(t)) cur.push(t);
+    }
+    state.selectedTargets = cur.length ? cur : ['LEADER'];
+  }
+  if (typeof renderComposerActiveBar === 'function') renderComposerActiveBar();
+  if (typeof renderTargets === 'function') renderTargets();
+  if (menu) menu.classList.remove('open');
+  input.focus();
+  toast('📌 تم توجيه الرسالة إلى: @' + picked.label);
 }
 
 async function sendMessage() {
@@ -3437,7 +3595,7 @@ async function loadStalledBadge() {
   if (modal && modal.classList.contains('open')) renderStalledList();
   return count;
 }
-setInterval(() => loadStalledBadge(), 30000);
+setInterval(() => { if (!document.hidden) loadStalledBadge(); }, 90000);
 async function openStalledModal() {
   document.getElementById('modal-stalled').classList.add('open');
   document.getElementById('stalled-list').innerHTML = '<div class="sub">جاري التحميل...</div>';

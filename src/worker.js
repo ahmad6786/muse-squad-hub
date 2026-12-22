@@ -48,6 +48,64 @@ function buildCanonicalTaskPayload({ task_id, account_id, created_at, expires_at
 }
 
 let _signingSchemaReady = false;
+async function buildGroupContextForTask(env, groupId, accountId, groupRole, threadId = "") {
+  if (!groupId) return null;
+  try {
+    const grp = await env.DB.prepare("SELECT id, name, category, leader_id, leader_type, advisor_id, advisor_type FROM groups WHERE id = ?").bind(groupId).first();
+    if (!grp) return null;
+    const { results: members } = await env.DB.prepare(
+      "SELECT member_id, member_type, group_role, role_title FROM group_members WHERE group_id = ?"
+    ).bind(groupId).all().catch(() => ({ results: [] }));
+    const { results: accs } = await env.DB.prepare(
+      "SELECT id, label, provider, role_template, last_ping_at, last_seen FROM agent_accounts"
+    ).all().catch(() => ({ results: [] }));
+    const accMap = new Map((accs || []).map(a => [a.id, a]));
+    const nowMs = Date.now();
+    const roster = [];
+    const seen = new Set();
+    const pushMember = (id, type, gRole, rTitle) => {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      const a = accMap.get(id);
+      const lastTs = Date.parse(a?.last_ping_at || a?.last_seen || "");
+      const online = Number.isFinite(lastTs) && (nowMs - lastTs) < 120000;
+      roster.push({
+        account_id: id,
+        label: a ? a.label : id,
+        type: type || (a ? a.provider : "muse"),
+        group_role: gRole || "worker",
+        role_title: rTitle || (a?.role_template || ""),
+        is_you: id === accountId,
+        online
+      });
+    };
+    if (grp.leader_id) pushMember(grp.leader_id, grp.leader_type, "leader", "قائد الجروب");
+    if (grp.advisor_id) pushMember(grp.advisor_id, grp.advisor_type, "advisor", "مستشار");
+    for (const m of (members || [])) {
+      pushMember(m.member_id, m.member_type, m.group_role || "worker", m.role_title || "");
+    }
+    const { results: recent } = await env.DB.prepare(
+      "SELECT sender_label, sender_type, content_md, created_at FROM messages WHERE group_id = ? AND COALESCE(thread_id,'') = ? ORDER BY created_at DESC LIMIT 6"
+    ).bind(groupId, threadId || "").all().catch(() => ({ results: [] }));
+    return {
+      group_id: grp.id,
+      group_name: grp.name,
+      category: grp.category || "",
+      your_role: groupRole || "member",
+      members_count: roster.length,
+      other_members_count: Math.max(0, roster.length - (seen.has(accountId) ? 1 : 0)),
+      roster,
+      recent_messages: (recent || []).reverse().map(m => ({
+        sender: m.sender_label || m.sender_type || "",
+        text: String(m.content_md || "").slice(0, 260),
+        at: m.created_at || ""
+      }))
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function ensureSigningSchema(env) {
   if (_signingSchemaReady) return;
   await env.DB.prepare(
@@ -59,7 +117,9 @@ async function ensureSigningSchema(env) {
     "ALTER TABLE tasks ADD COLUMN sig_key_id TEXT DEFAULT ''",
     "ALTER TABLE tasks ADD COLUMN sig_created_at TEXT DEFAULT ''",
     "ALTER TABLE tasks ADD COLUMN sig_expires_at TEXT DEFAULT ''",
-    "ALTER TABLE tasks ADD COLUMN sig_b64 TEXT DEFAULT ''"
+    "ALTER TABLE tasks ADD COLUMN sig_b64 TEXT DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN attempt_id TEXT DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN lease_token TEXT DEFAULT ''"
   ];
   for (const sql of cols) {
     try { await env.DB.prepare(sql).run(); } catch (_) {}
@@ -136,6 +196,14 @@ async function sha256(str) {
 function checkAdmin(req, env) {
   if (!env.APP_ADMIN_PIN) return true;
   return req.headers.get("X-Admin-Pin") === env.APP_ADMIN_PIN;
+}
+
+async function authAgentByBearerOnly(req, env) {
+  const auth = req.headers.get("Authorization") || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : (req.headers.get("X-API-Key") || "").trim();
+  if (!token) return null;
+  const hash = await sha256(token);
+  return await env.DB.prepare("SELECT * FROM agent_accounts WHERE api_key_hash = ? LIMIT 1").bind(hash).first().catch(() => null);
 }
 
 async function authAgent(req, env, accountId) {
@@ -1159,7 +1227,7 @@ function buildSetupPrompt(origin, acc) {
     steps = [
       `أريد ربطك بتطبيقي الشخصي Muse Squad Hub على ${origin} (ملف التعريف العام والمفاتيح العامة: ${origin}/.well-known/muse-hub.json).`,
       `0) التحقق من الملكية (لو احتجته): ادّيني أي مسار (مثلاً /verify-muse/ أو /.well-known/muse-verify.txt) ونص تحقق عشوائي، وأنا هنشره فورًا من إعدادات التطبيق لتتحقق منه بـ GET قبل إنشاء الموصل.`,
-      `1) الموصل والتوكن الآمن: أنشئ Custom Connector على ${origin}/api بمصادقة Authorization: Bearer، وافتح صفحة إدخال التوكن الآمنة عشان أحط التوكن بنفسي (التوكن مش مكتوب هنا ومش هيتلصق في الشات). صلاحيات الموصل محدودة بـ 4 مسارات بس: GET /api/accounts/${id}/next-task وPOST /api/tasks/{task_id}/complete وPOST /api/tasks/{task_id}/fail وPOST /api/tasks/{task_id}/waiting-approval.`,
+      `1) الموصل والتوكن الآمن: أنشئ Custom Connector على ${origin}/api بمصادقة Authorization: Bearer، وافتح صفحة إدخال التوكن الآمنة عشان أحط التوكن بنفسي (التوكن مش مكتوب هنا ومش هيتلصق في الشات). صلاحيات الموصل محدودة بـ 5 مسارات بس: GET /api/accounts/${id}/next-task وPOST /api/tasks/{task_id}/complete وPOST /api/tasks/{task_id}/fail وPOST /api/tasks/{task_id}/waiting-approval وPOST /api/tasks/{task_id}/delegate (لتوزيع المهام على أعضاء الجروب لما تكون قائد).`,
       `2) التحقق من توقيع Ed25519 (حقول الـ JSON بالظبط بدون تخمين): اسحب المفاتيح العامة من ${origin}/.well-known/muse-hub.json داخل الحقل signing (مفتاح owner_device ومفتاح hub_delegation). كل مهمة في next-task بتيجي ومعاها كائن task.signature فيه الحقول: sig_b64 وsigner وcreated_at وexpires_at، والنص الموقّع موجود في task.signed_text بالصيغة الثابتة UTF-8 بفاصل سطر \\n واحد: muse-hub-task-v1 / task_id=<task.task_id> / account_id=<task.account_id> / created_at=<task.signature.created_at> / expires_at=<task.signature.expires_at> / signer=<task.signature.signer> / text=<task.signed_text>. تحقق من sig_b64 ومن إن الوقت الحالي قبل expires_at قبل قراءة المهمة، ولو التوقيع غلط أو منتهي ارفضها.`,
       `3) Hook خفيف بصفر توكنز: أنشئ Hook (bash/curl -A "MuseSquadHub-Agent/1.0" بدون أسرار) يراقب ${origin}/ping/${id} كل 5 ثوانٍ ويتابع version وpending. عند التفعيل الأول أو تغيّر version مع وجود pending > 0، اسحب من GET /api/accounts/${id}/next-task ونفّذ الرد فورًا وارفعه على POST /api/tasks/{task_id}/complete داخل JSON بهذا الشكل بالظبط: {"result_md": "نص ردك الكامل"}. (لو pending=0 وطلبت منك تراجع مهمة معلّقة، هتلاقي أرقامها في active_in_progress داخل رد next-task).`,
       `4) نطاق التنفيذ التلقائي الآمن: المهام الموقّعة التي تحمل execution_class: "text_only_reply" (بما فيها قراءة النصوص/الملفات في media_urls والرد بنص أو كود أو مراجعة أو خطة، وكذلك مهام role_ack الموقّعة من الهب) نفّذها تلقائيًا وارفع الرد في {"result_md": "..."}. أما أي فعل له أثر خارجي (حذف، دفع، نشر، إرسال إيميل، دخول حساب آخر، أو ظهور كارت سماح منصة) فاقف عنده وبلّغ POST /api/tasks/{task_id}/waiting-approval واستنى موافقتي في الشات.`
@@ -1859,7 +1927,10 @@ export default {
           "GET /api/accounts/{account_id}/next-task",
           "POST /api/tasks/{task_id}/complete",
           "POST /api/tasks/{task_id}/fail",
-          "POST /api/tasks/{task_id}/waiting-approval"
+          "POST /api/tasks/{task_id}/waiting-approval",
+          "POST /api/tasks/{task_id}/delegate",
+          "POST /v1/agent/tasks/claim",
+          "POST /v1/agent/tasks/{task_id}/result"
         ],
         ping_endpoint: "GET /ping/{account_id}",
         default_execution_class: "text_only_reply",
@@ -1933,11 +2004,13 @@ export default {
       } catch { /* heartbeat is best-effort */ }
       const fresh = await env.DB.prepare("SELECT ping_version, link_mode, scope_status FROM agent_accounts WHERE id = ?").bind(accountId).first().catch(() => null);
       maybeNotifyStalled(env, ctx);
+      await reclaimExpiredLeases(env, { accountId }, ctx).catch(() => {});
       const pending = await env.DB.prepare("SELECT COUNT(*) as c FROM tasks WHERE assigned_to = ? AND status = 'pending'").bind(accountId).first();
+      const oldestPending = await env.DB.prepare("SELECT id FROM tasks WHERE assigned_to = ? AND status = 'pending' ORDER BY priority ASC, created_at ASC LIMIT 1").bind(accountId).first().catch(() => null);
       const scope = accountScope({ ...acc, ...(fresh || {}) });
       return json({
         version: fresh?.ping_version ?? acc.ping_version,
-        pending: pending?.c || 0,
+        pending: pending?.c || 0, next_task_id: oldestPending ? oldestPending.id : null,
         link_mode: scope.link_mode,
         scope_status: scope.scope_status,
         notify_only: scope.link_mode === "notify_only"
@@ -1945,6 +2018,182 @@ export default {
     }
 
     // 2. AGENT API: ATOMIC CLAIM NEXT TASK (Muse Custom Connector / Instinct REST API)
+        // ===== V1 CLEAN AGENT PROTOCOL (Muse Recommended 4-Endpoint Contract) =====
+    // 1) POST /v1/agent/tasks/claim — Atomic claim with 120s lease, attempt_id, lease_token, full group context
+    if (method === "POST" && path === "/v1/agent/tasks/claim") {
+      const acc = await authAgentByBearerOnly(req, env);
+      if (!acc) return json({ error: "unauthorized" }, 401);
+      await ensureSigningSchema(env);
+      const accountId = acc.id;
+      const now = nowIso();
+      await env.DB.prepare("UPDATE agent_accounts SET last_seen = ?, last_ping_at = ? WHERE id = ?").bind(now, now, accountId).run().catch(() => {});
+      await markAgentContact(env, acc, "v1-claim");
+      await reclaimExpiredLeases(env, { accountId }, ctx);
+
+      const scope = accountScope(acc);
+      if (scope.link_mode === "notify_only") {
+        const pRow = await env.DB.prepare("SELECT COUNT(*) as c FROM tasks WHERE assigned_to = ? AND status = 'pending'").bind(accountId).first();
+        return json({ schema_version: 1, task: null, notify_only: true, pending_count: pRow?.c || 0 }, 200, { "Cache-Control": "no-store" });
+      }
+
+      // Skip role_ack handshakes automatically (server owns role) or hand ordinary tasks directly
+      const task = await env.DB.prepare(
+        "SELECT * FROM tasks WHERE assigned_to = ? AND status = 'pending' ORDER BY priority ASC, created_at ASC LIMIT 1"
+      ).bind(accountId).first();
+
+      if (!task) {
+        const { results: activeInProg } = await env.DB.prepare(
+          "SELECT id as task_id, title, status, attempt_id, lease_until FROM tasks WHERE assigned_to = ? AND status = 'in_progress' ORDER BY created_at DESC LIMIT 5"
+        ).bind(accountId).all().catch(() => ({ results: [] }));
+        return json({ schema_version: 1, task: null, active_in_progress: activeInProg || [] }, 200, { "Cache-Control": "no-store" });
+      }
+
+      // Auto-complete role_ack silently if one exists in queue so Muse never stalls on role handshakes
+      if (isRoleAckTask(task)) {
+        await env.DB.prepare("UPDATE tasks SET status = 'done', result_md = '✅ تم استلام الدور تلقائيًا عبر V1', lease_until = '', updated_at = ? WHERE id = ?")
+          .bind(now, task.id).run().catch(() => {});
+        await finishRoleAck(env, task, true, "✅ تم استلام الدور تلقائيًا عبر V1").catch(() => {});
+        // Re-check for next real task immediately
+        const realTask = await env.DB.prepare(
+          "SELECT * FROM tasks WHERE assigned_to = ? AND status = 'pending' AND COALESCE(pipeline_stage,'') != 'role_ack' ORDER BY priority ASC, created_at ASC LIMIT 1"
+        ).bind(accountId).first();
+        if (!realTask) {
+          return json({ schema_version: 1, task: null, auto_acked_role: true }, 200, { "Cache-Control": "no-store" });
+        }
+        Object.assign(task, realTask);
+      }
+
+      const attemptId = uid("att");
+      const leaseToken = uid("lease") + "_" + crypto.randomUUID().slice(0, 8);
+      const leaseExpiresAt = new Date(Date.now() + 120 * 1000).toISOString();
+      const upd = await env.DB.prepare(
+        "UPDATE tasks SET status = 'in_progress', attempt_id = ?, lease_token = ?, lease_until = ?, claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'"
+      ).bind(attemptId, leaseToken, leaseExpiresAt, now, now, task.id).run();
+      if (!upd.meta.changes) {
+        return json({ schema_version: 1, task: null, race_lost: true }, 200, { "Cache-Control": "no-store" });
+      }
+
+      const memPrefix = await groupMemoryPrefix(env, task.group_id);
+      const groupRole = await groupRoleForTask(env, task, accountId);
+      const groupContext = await buildGroupContextForTask(env, task.group_id, accountId, groupRole, task.thread_id || "");
+      let groupContextPrefix = "";
+      if (groupContext && groupContext.roster && groupContext.roster.length) {
+        const rosterText = groupContext.roster.map(m =>
+          `${m.label} (${m.account_id} - ${m.group_role}${m.is_you ? " - أنت" : ""}${m.online ? " - متصل" : ""})`
+        ).join("، ");
+        const delegateHint = groupContext.your_role === "leader" ? " | كقائد تقدر توزع مهام فرعية للأعضاء عبر POST /api/tasks/{task_id}/delegate" : "";
+        groupContextPrefix = `[سياق الجروب: «${groupContext.group_name}» | دورك: ${groupContext.your_role} | عدد الأعضاء: ${groupContext.members_count} (غيرك: ${groupContext.other_members_count}) | التشكيلة: ${rosterText}${delegateHint}]\n`;
+      }
+
+      let sigObj = null;
+      if (task.sig_b64 && task.sig_created_at && task.sig_expires_at) {
+        sigObj = {
+          version: task.sig_version || TASK_SIG_VERSION,
+          algorithm: "Ed25519",
+          signer: task.sig_signer || "hub_delegation",
+          key_id: task.sig_key_id || "",
+          created_at: task.sig_created_at,
+          expires_at: task.sig_expires_at,
+          signed_field: "signed_text",
+          sig_b64: task.sig_b64
+        };
+      } else {
+        const s = await signTaskWithHub(env, { task_id: task.id, account_id: accountId, created_at: task.created_at || now, text: task.input_text || "" });
+        await saveTaskSignature(env, task.id, s);
+        sigObj = { version: s.sig_version, algorithm: "Ed25519", signer: s.sig_signer, key_id: s.sig_key_id, created_at: s.sig_created_at, expires_at: s.sig_expires_at, signed_field: "signed_text", sig_b64: s.sig_b64 };
+      }
+
+      const rawMedia = JSON.parse(task.media_urls_json || "[]");
+      const attachments = rawMedia.map((u, idx) => ({
+        name: String(u).split("/").pop() || `file_${idx + 1}`,
+        download_url: String(u).startsWith("http") ? String(u) : `${origin}${u}`
+      }));
+
+      return json({
+        schema_version: 1,
+        task_id: task.id,
+        account_id: accountId,
+        attempt_id: attemptId,
+        lease_token: leaseToken,
+        lease_expires_at: leaseExpiresAt,
+        kind: "text",
+        title: task.title,
+        instruction: groupContextPrefix + memPrefix + (task.input_text || ""),
+        input: { text: task.input_text || "" },
+        signed_text: task.input_text || "",
+        signature: sigObj,
+        group_context: groupContext,
+        attachments,
+        output: { format: "markdown", max_chars: 8000 },
+        permissions: { tools: ["none"], external_actions: false }
+      }, 200, { "Cache-Control": "no-store" });
+    }
+
+    // 2) POST /v1/agent/tasks/:id/result — Unified idempotent result endpoint (completed / failed / waiting_approval)
+    const v1ResultMatch = path.match(/^\/v1\/agent\/tasks\/([a-zA-Z0-9_-]+)\/result$/);
+    if (method === "POST" && v1ResultMatch) {
+      const taskId = v1ResultMatch[1];
+      const acc = await authAgentByBearerOnly(req, env);
+      if (!acc) return json({ error: "unauthorized" }, 401);
+      await ensureSigningSchema(env);
+      const task = await env.DB.prepare("SELECT * FROM tasks WHERE id = ?").bind(taskId).first();
+      if (!task) return json({ error: "task_not_found" }, 404);
+      if (task.assigned_to !== acc.id) return json({ error: "forbidden_wrong_agent" }, 403);
+
+      const body = await req.json().catch(() => ({}));
+      const attemptId = String(body.attempt_id || "").trim();
+      const leaseToken = String(body.lease_token || "").trim();
+      const status = String(body.status || "completed").toLowerCase();
+      const now = nowIso();
+
+      // Idempotent duplicate delivery with same attempt_id
+      if ((task.status === "done" || task.status === "failed") && attemptId && task.attempt_id === attemptId) {
+        return json({ ok: true, idempotent: true, task_id: taskId, status: task.status });
+      }
+      // Lease lost / task cancelled / reclaimed by another attempt -> 409
+      if (task.status === "cancelled" || task.status === "done" || (leaseToken && task.lease_token && task.lease_token !== leaseToken)) {
+        return json({ error: "lease_lost", current_status: task.status }, 409);
+      }
+
+      const pickText = (...vals) => {
+        for (const v of vals) {
+          if (typeof v === "string" && v.trim()) return v.trim();
+        }
+        return "";
+      };
+
+      if (status === "waiting_approval" || (status === "failed" && body.error && body.error.code === "approval_required")) {
+        const reason = pickText(body.error?.message, body.reason, body.output_text, "محتاجة موافقتك قبل التنفيذ");
+        await env.DB.prepare("UPDATE tasks SET waiting_approval_at = ?, waiting_reason = ?, updated_at = ? WHERE id = ?")
+          .bind(now, reason, now, taskId).run();
+        return json({ ok: true, task_id: taskId, status: "waiting_approval" });
+      }
+
+      if (status === "failed") {
+        const errCode = String(body.error?.code || "tool_error");
+        const errMsg = pickText(body.error?.message, body.reason, body.output_text, "فشلت المهمة");
+        await env.DB.prepare(
+          "UPDATE tasks SET status = 'failed', result_md = ?, lease_until = '', waiting_approval_at = '', waiting_reason = '', updated_at = ? WHERE id = ?"
+        ).bind(`⚠️ [${errCode}] ${errMsg}`, now, taskId).run();
+        await env.DB.prepare(
+          "INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, task_id, thread_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)"
+        ).bind(uid("msg"), task.group_id, "system", "تنبيه تعطل", `⚠️ المهمة «${task.title}» فشلت (${errCode}): ${errMsg}`, "[]", taskId, task.thread_id || "", now).run();
+        return json({ ok: true, task_id: taskId, status: "failed" });
+      }
+
+      // Completed!
+      const outText = pickText(body.output_text, body.result_md, body.result, body.reply, body.message, body.text) || "(تم التنفيذ)";
+      const artifacts = Array.isArray(body.artifacts) ? body.artifacts : (Array.isArray(body.output_files) ? body.output_files : []);
+      await env.DB.prepare(
+        `UPDATE tasks SET status = 'done', result_md = ?, output_files_json = ?, lease_until = '', waiting_approval_at = '', waiting_reason = '', duration_ms = ${DURATION_SQL}, updated_at = ? WHERE id = ?`
+      ).bind(outText, JSON.stringify(artifacts), now, now, taskId).run();
+      await env.DB.prepare(
+        "INSERT INTO messages (id, group_id, sender_type, sender_label, content_md, media_urls_json, task_id, thread_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)"
+      ).bind(uid("msg"), task.group_id, acc.provider, acc.label, outText, JSON.stringify(artifacts), taskId, task.thread_id || "", now).run();
+      pushLater(ctx, notifyTaskEvent(env, task, "done", `اكتملت المهمة: ${task.title}`));
+      return json({ ok: true, task_id: taskId, status: "completed" });
+    }
+
     const nextMatch = path.match(/^\/api\/accounts\/([a-zA-Z0-9_-]+)\/next-task$/);
     if (method === "GET" && nextMatch) {
       const accountId = nextMatch[1];
@@ -1978,7 +2227,7 @@ export default {
         return json({ task: null, active_in_progress: activeInProg || [], link_mode: scope.link_mode, scope_status: scope.scope_status }, 200, { "Cache-Control": "no-store" });
       }
 
-      const leaseUntil = new Date(Date.now() + 3 * 60 * 1000).toISOString();
+      const leaseUntil = new Date(Date.now() + 120 * 1000).toISOString();
       const upd = await env.DB.prepare("UPDATE tasks SET status = 'in_progress', lease_until = ?, claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'")
         .bind(leaseUntil, now, now, task.id).run();
       if (!upd.meta.changes) return json({ task: null }, 200, { "Cache-Control": "no-store" });
@@ -2014,6 +2263,15 @@ export default {
         const pRow = await env.DB.prepare("SELECT sig_b64 FROM tasks WHERE id = ?").bind(task.parent_task_id).first().catch(() => null);
         if (pRow && pRow.sig_b64) parentSigB64 = pRow.sig_b64;
       }
+      const groupContext = await buildGroupContextForTask(env, task.group_id, accountId, groupRole, task.thread_id || "");
+      let groupContextPrefix = "";
+      if (groupContext && groupContext.roster && groupContext.roster.length) {
+        const rosterText = groupContext.roster.map(m =>
+          `${m.label} (${m.account_id} - ${m.group_role}${m.is_you ? " - أنت" : ""}${m.online ? " - متصل" : ""})`
+        ).join("، ");
+        const delegateHint = groupContext.your_role === "leader" ? " | كقائد تقدر توزع مهام فرعية للأعضاء عبر POST /api/tasks/{task_id}/delegate" : "";
+        groupContextPrefix = `[سياق الجروب: «${groupContext.group_name}» | دورك: ${groupContext.your_role} | عدد الأعضاء: ${groupContext.members_count} (غيرك: ${groupContext.other_members_count}) | التشكيلة: ${rosterText}${delegateHint}]\n`;
+      }
       return json({
         task: {
           task_id: task.id,
@@ -2021,9 +2279,10 @@ export default {
           group_id: task.group_id,
           parent_task_id: task.parent_task_id || "",
           title: task.title,
-          instructions: memPrefix + task.input_text,
+          instructions: groupContextPrefix + memPrefix + task.input_text,
           signed_text: task.input_text || "",
           group_memory: memPrefix || "",
+          group_context: groupContext,
           media_urls: JSON.parse(task.media_urls_json || "[]"),
           priority: task.priority ?? 2,
           is_connection_test: isConnectionTestTask(task),
