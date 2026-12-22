@@ -727,7 +727,7 @@ function taskScopeMetadata(acc, groupRole, task = null) {
     execution_mode: sample?.execution_mode || "",
     reversible: Boolean(sample?.reversible),
     approved_sample_types: scope.approved_scope_types.filter(id => relevant.some(sample => sample.id === id)),
-    execution_class: scope.link_mode === "notify_only"
+    task_kind: scope.link_mode === "notify_only"
       ? "notify_only"
       : task?.pipeline_stage === "role_ack"
         ? "role_ack"
@@ -736,6 +736,11 @@ function taskScopeMetadata(acc, groupRole, task = null) {
           : isTest
             ? "connection_check"
             : "text_only_reply",
+    execution_class: scope.link_mode === "notify_only"
+      ? "notify_only"
+      : isSample
+        ? "permission_sample"
+        : "text_only_reply",
     side_effects_allowed: false,
     allowed_connector_actions: ["read_task", "post_reply", "report_waiting_approval", "report_failure"],
     requires_user_approval_for: ["external_accounts", "delete", "payment", "public_publish", "third_party_messages", "platform_permission_cards"],
