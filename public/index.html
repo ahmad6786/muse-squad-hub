@@ -211,6 +211,77 @@
   .acc-sec-head { width:100%; display:flex; align-items:center; gap:8px; background:none; border:none; color:var(--text,#fff); font:inherit; font-weight:700; font-size:15px; cursor:pointer; padding:2px 0; text-align:right; }
   .acc-sec-head span:first-child { flex:1; }
   .acc-sec-head:active { outline:1px solid var(--accent,#8B5CF6); border-radius:8px; }
+
+/* ===== NATIVE APP TOUCH & BUTTON POLISH ===== */
+button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clickable {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+.btn, .icon-btn, .chip, .tab, .subtab, .fab {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px;
+  position: relative;
+  transition: transform .1s ease, background-color .15s ease, border-color .15s ease, opacity .15s ease;
+}
+.btn {
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.btn-sm {
+  min-height: 38px;
+  padding: 8px 13px;
+  border-radius: 11px;
+  font-size: 13px;
+}
+.icon-btn {
+  min-width: 42px;
+  min-height: 42px;
+  padding: 0;
+  border-radius: 12px;
+}
+.chip {
+  min-height: 36px;
+  padding: 7px 13px;
+  border-radius: 999px;
+}
+.subtab {
+  min-height: 44px;
+}
+.fab {
+  min-height: 48px;
+}
+.btn > *, .icon-btn > *, .chip > *, .tab > *, .subtab > *, .fab > * {
+  pointer-events: none;
+}
+.btn:active, .icon-btn:active, .chip:active, .fab:active, .subtab:active {
+  transform: scale(0.96);
+  opacity: 0.9;
+}
+.nav {
+  padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
+}
+.nav .tab {
+  flex: 1 1 0;
+  min-height: 52px;
+  flex-direction: column !important;
+  gap: 3px;
+  border-radius: 12px;
+  padding: 6px 4px;
+}
+.nav .tab:active {
+  background: rgba(139, 92, 246, 0.14);
+  transform: scale(0.97);
+}
+
 </style>
 </head>
 <body>
@@ -470,6 +541,17 @@
       <button class="btn btn-sec" style="margin-top:8px;width:100%;" onclick="copyText(location.origin);toast('اتنسخ رابط البرنامج، الصقه في Chrome ✓')">نسخ رابط البرنامج لفتحه في Chrome</button>
       <div class="sub" id="push-status" style="margin-top:8px;line-height:1.7;"></div>
     </div>
+    
+    <div class="card">
+      <div class="title">✍️ توقيع المهام الرقمي (Ed25519)</div>
+      <div class="sub" style="margin-top:6px;line-height:1.7;">يوقّع كل مهمة تبعتها من تليفونك بمفتاح خاص <b>غير قابل للتصدير</b> محفوظ على جهازك بس، ويوقّع مهام القائد للمساعدين تلقائيًا بمفتاح تفويض الهب، عشان Muse يتحقق رياضيًا من مصدر كل مهمة قبل ما يقرأها.</div>
+      <div id="signing-status-box" class="sub" style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#111115;line-height:1.7;">جاري فحص حالة مفاتيح التوقيع...</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+        <button class="btn btn-primary btn-sm" onclick="setupDeviceSigningKey()">🔑 تفعيل مفتاح تليفوني (Ed25519)</button>
+        <button class="btn btn-sec btn-sm" onclick="copySigningPromptForMuse()">📋 نسخ المفاتيح العامة لـ Muse</button>
+      </div>
+    </div>
+
     <div class="card">
       <div class="title">🔐 رمز حماية التطبيق (Admin PIN)</div>
       <label>رمز حماية التطبيق (Admin PIN - اختياري)</label>
@@ -1337,7 +1419,7 @@ function agentCardHtml(a) {
       <div class="card-row">
         <div>
           <div class="title">${providerIcon[a.provider] || '🤖'} ${escapeHtml(a.label)} ${hbBadge(a)} ${a.role_template ? `<span class="pill pill-purple">${escapeHtml(roleTitle(a.role_template))}</span>` : '<span class="pill pill-amber">🕐 لسه من غير وظيفة</span>'}</div>
-          <div class="sub">${a.provider.toUpperCase()}${a.local_tool ? ' · ' + escapeHtml(a.local_tool) : ''}${a.provider === 'claude_cloud' ? (a.trigger_url ? ' · Trigger مضبوط' : ' · من غير Trigger URL') : ''} · Ping v${a.ping_version}</div>
+          <div class="sub">${a.provider.toUpperCase()}${a.local_tool ? ' · ' + escapeHtml(a.local_tool) : ''}${a.provider === 'claude_cloud' ? (a.trigger_url ? ' · Trigger مضبوط' : ' · من غير Trigger URL') : ''} · Ping v${a.ping_version} · <code style="font-size:11px;opacity:.85;">${escapeHtml(a.id)}</code></div>
           ${accountGroupsHtml(a.groups)}
           ${stallHtml(a.stall)}
           ${connectionTestHtml(a, 'agents')}
@@ -2164,6 +2246,182 @@ async function toggleVoice() {
   } catch (err) { toast('اسمح بصلاحية الميكروفون من المتصفح'); }
 }
 
+
+// ===== ED25519 DEVICE SIGNING (Non-Extractable Key in IndexedDB) =====
+const SIGNING_DB_NAME = 'muse_hub_signing_v1';
+const SIGNING_STORE = 'keys';
+let _hubSigningKeysCache = null;
+
+function openSigningDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(SIGNING_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(SIGNING_STORE)) req.result.createObjectStore(SIGNING_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGetKey(name) {
+  const db = await openSigningDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SIGNING_STORE, 'readonly');
+    const req = tx.objectStore(SIGNING_STORE).get(name);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbPutKey(name, val) {
+  const db = await openSigningDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SIGNING_STORE, 'readwrite');
+    tx.objectStore(SIGNING_STORE).put(val, name);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function bufToB64(buf) {
+  const arr = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+  return btoa(bin);
+}
+
+function spkiToPemClient(spkiBuf) {
+  const b64 = bufToB64(spkiBuf);
+  const lines = b64.match(/.{1,64}/g) || [b64];
+  return '-----BEGIN PUBLIC KEY-----\n' + lines.join('\n') + '\n-----END PUBLIC KEY-----';
+}
+
+function buildCanonicalTaskPayloadClient({ task_id, account_id, created_at, expires_at, signer, text }) {
+  return [
+    'muse-hub-task-v1',
+    'task_id=' + String(task_id || ''),
+    'account_id=' + String(account_id || ''),
+    'created_at=' + String(created_at || ''),
+    'expires_at=' + String(expires_at || ''),
+    'signer=' + String(signer || ''),
+    'text=' + String(text || '')
+  ].join('\n');
+}
+
+async function loadSigningStatus() {
+  const box = document.getElementById('signing-status-box');
+  try {
+    const serverKeys = await api('/api/signing/keys');
+    _hubSigningKeysCache = serverKeys;
+    const localRec = await idbGetKey('owner_ed25519').catch(() => null);
+    const hasLocal = !!(localRec && localRec.privateKey);
+    if (box) {
+      box.innerHTML =
+        (hasLocal ? '✅ <b>مفتاح تليفونك:</b> مفعّل ومحفوظ على جهازك (غير قابل للتصدير)' : '⚠️ <b>مفتاح تليفونك:</b> لسه ما اتولدش — اضغط «تفعيل مفتاح تليفوني»') +
+        '<br>✅ <b>مفتاح تفويض الجروبات (القائد → المساعدين):</b> مفعّل (<code>' + escapeHtml(serverKeys.hub_delegation.key_id) + '</code>)';
+    }
+  } catch (e) {
+    if (box) box.textContent = 'تعذر تحميل حالة التوقيع: ' + e.message;
+  }
+}
+
+async function setupDeviceSigningKey() {
+  try {
+    if (!window.crypto || !crypto.subtle) return toast('المتصفح لا يدعم Web Crypto API (افتح التطبيق عبر HTTPS)');
+    const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']);
+    const spki = await crypto.subtle.exportKey('spki', kp.publicKey);
+    const pem = spkiToPemClient(spki);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pem));
+    const keyId = 'owner_' + Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 12);
+    await idbPutKey('owner_ed25519', { key_id: keyId, privateKey: kp.privateKey, public_key_pem: pem, created_at: new Date().toISOString() });
+    const res = await api('/api/signing/owner-key', { method: 'POST', body: JSON.stringify({ key_id: keyId, public_key_pem: pem }) });
+    _hubSigningKeysCache = res;
+    toast('✅ تم توليد مفتاح تليفونك (Ed25519 غير قابل للتصدير) وحفظ المفتاح العام!');
+    await loadSigningStatus();
+  } catch (e) {
+    toast('المتصفح لم يدعم Ed25519 مباشرة (' + e.message + ') — سيستخدم التطبيق مفتاح الهب تلقائيًا');
+  }
+}
+
+async function signOutgoingTargets(targets, text) {
+  try {
+    const localRec = await idbGetKey('owner_ed25519').catch(() => null);
+    if (!localRec || !localRec.privateKey || !state.activeGroup) return [];
+    const out = [];
+    const nowMs = Date.now();
+    const createdAt = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + 60 * 60 * 1000).toISOString();
+    for (const t of (targets || [])) {
+      if (String(t).toUpperCase() === 'AUTO') continue;
+      let accId = '';
+      if (t === 'LEADER') accId = state.activeGroup.leader_id || '';
+      else if (t === 'ADVISOR') accId = state.activeGroup.advisor_id || '';
+      else if (String(t).includes(':')) accId = String(t).split(':')[1] || '';
+      accId = String(accId).trim();
+      if (!accId) continue;
+      const taskId = 'task_' + (crypto.randomUUID ? crypto.randomUUID().slice(0, 10) : Math.random().toString(36).slice(2, 12));
+      const canonical = buildCanonicalTaskPayloadClient({
+        task_id: taskId,
+        account_id: accId,
+        created_at: createdAt,
+        expires_at: expiresAt,
+        signer: 'owner_device',
+        text
+      });
+      const sigBuf = await crypto.subtle.sign('Ed25519', localRec.privateKey, new TextEncoder().encode(canonical));
+      out.push({
+        task_id: taskId,
+        account_id: accId,
+        created_at: createdAt,
+        expires_at: expiresAt,
+        signer: 'owner_device',
+        key_id: localRec.key_id,
+        sig_b64: bufToB64(sigBuf)
+      });
+    }
+    return out;
+  } catch (_) {
+    return [];
+  }
+}
+
+async function copySigningPromptForMuse() {
+  try {
+    const keys = await api('/api/signing/keys');
+    _hubSigningKeysCache = keys;
+    const ownerPem = keys.owner_device ? keys.owner_device.public_key_pem : '(لسه ما اتولدش — اضغط «تفعيل مفتاح تليفوني» الأول)';
+    const hubPem = keys.hub_delegation ? keys.hub_delegation.public_key_pem : '';
+    const prompt = [
+      'دي المفاتيح العامة (Ed25519) لتطبيق Muse Squad Hub عشان تتحقق من توقيع كل مهمة في المساعد قبل ما توصللك:',
+      '',
+      '1) المفتاح العام لتليفوني الشخصي (signer = "owner_device"):',
+      ownerPem,
+      '',
+      '2) المفتاح العام لتفويض الجروبات من القائد للمساعدين ومهام النظام (signer = "hub_delegation"):',
+      hubPem,
+      '',
+      'صيغة النص الموقّع بالظبط (UTF-8 بفاصل سطر \n واحد بدون مسافات زيادة):',
+      'muse-hub-task-v1',
+      'task_id=<task.task_id>',
+      'account_id=<task.account_id>',
+      'created_at=<task.signature.created_at>',
+      'expires_at=<task.signature.expires_at>',
+      'signer=<task.signature.signer>',
+      'text=<task.signed_text>',
+      '',
+      'قواعد التحقق في المساعد قبل عرض المهمة:',
+      '- افحص إن task.signature.sig_b64 موجودة وإن الوقت الحالي قبل task.signature.expires_at.',
+      '- اختار المفتاح العام المطابق لـ task.signature.signer (owner_device أو hub_delegation) وتحقق من التوقيع بـ Ed25519 على النص المعياري أعلاه.',
+      '- لو التوقيع غلط أو منتهي الصلاحية أو مش موجود، ارفض المهمة فورًا قبل ما تقرأ محتواها.',
+      '- عند رفع أي رد على POST /api/tasks/{task_id}/complete ابعت نص ردك دايمًا جوه JSON: {"result_md": "نص ردك الكامل"}.'
+    ].join('\n');
+    copyText(prompt);
+    toast('📋 اتنسخت المفاتيح العامة وبرومبت التحقق لـ Muse ✓');
+  } catch (e) {
+    toast('تعذر نسخ المفاتيح: ' + e.message);
+  }
+}
+
 async function sendMessage() {
   const input = document.getElementById('msg-input');
   const rawText = input.value.trim();
@@ -2174,7 +2432,8 @@ async function sendMessage() {
   const redactOff = !state.redactSecrets;
   input.value = ''; input.style.height = 'auto';
   try {
-    const payload = { text, targets: state.selectedTargets, media_urls: state.pendingMedia, priority: state.priority, compare: state.compareMode, thread_id: (state.activeThread && state.activeThread !== 'all' && state.activeThread !== 'main') ? state.activeThread : null };
+    const client_signatures = await signOutgoingTargets(state.selectedTargets, text);
+    const payload = { text, targets: state.selectedTargets, media_urls: state.pendingMedia, priority: state.priority, compare: state.compareMode, thread_id: (state.activeThread && state.activeThread !== 'all' && state.activeThread !== 'main') ? state.activeThread : null, client_signatures };
     if (redactOff) payload.redact_secrets = false;
     const data = await api(`/api/groups/${state.activeGroup.id}/messages`, { method: 'POST', body: JSON.stringify(payload) });
     state.pendingMedia = [];

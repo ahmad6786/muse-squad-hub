@@ -10,6 +10,124 @@ const json = (data, status = 200, extraHeaders = {}) =>
 const nowIso = () => new Date().toISOString();
 const uid = (p) => `${p}_${crypto.randomUUID().slice(0, 10)}`;
 
+// ===== ED25519 TASK SIGNING (Owner Device + Hub Delegation) =====
+const TASK_SIG_VERSION = "ed25519-v1";
+const TASK_SIG_TTL_MS = 60 * 60 * 1000;
+const TASK_CANONICAL_FORMAT = "muse-hub-task-v1\ntask_id=<task_id>\naccount_id=<account_id>\ncreated_at=<created_at>\nexpires_at=<expires_at>\nsigner=<signer>\ntext=<signed_text>";
+
+function sigBytesToBase64(bytes) {
+  let bin = "";
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+  return btoa(bin);
+}
+
+function sigBase64ToBytes(b64) {
+  const bin = atob(String(b64 || "").trim());
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function spkiToPem(spkiBuf) {
+  const b64 = sigBytesToBase64(new Uint8Array(spkiBuf));
+  const lines = b64.match(/.{1,64}/g) || [b64];
+  return `-----BEGIN PUBLIC KEY-----\n${lines.join("\n")}\n-----END PUBLIC KEY-----`;
+}
+
+function buildCanonicalTaskPayload({ task_id, account_id, created_at, expires_at, signer, text }) {
+  return [
+    "muse-hub-task-v1",
+    `task_id=${String(task_id || "")}`,
+    `account_id=${String(account_id || "")}`,
+    `created_at=${String(created_at || "")}`,
+    `expires_at=${String(expires_at || "")}`,
+    `signer=${String(signer || "")}`,
+    `text=${String(text || "")}`
+  ].join("\n");
+}
+
+let _signingSchemaReady = false;
+async function ensureSigningSchema(env) {
+  if (_signingSchemaReady) return;
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS signing_keys (role TEXT PRIMARY KEY, key_id TEXT NOT NULL, public_key_pem TEXT NOT NULL, private_key_pkcs8_b64 TEXT DEFAULT '', created_at TEXT NOT NULL)"
+  ).run().catch(() => {});
+  const cols = [
+    "ALTER TABLE tasks ADD COLUMN sig_version TEXT DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN sig_signer TEXT DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN sig_key_id TEXT DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN sig_created_at TEXT DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN sig_expires_at TEXT DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN sig_b64 TEXT DEFAULT ''"
+  ];
+  for (const sql of cols) {
+    try { await env.DB.prepare(sql).run(); } catch (_) {}
+  }
+  _signingSchemaReady = true;
+}
+
+async function getOrCreateHubSigningKey(env) {
+  await ensureSigningSchema(env);
+  const existing = await env.DB.prepare("SELECT * FROM signing_keys WHERE role = 'hub_delegation'").first().catch(() => null);
+  if (existing && existing.private_key_pkcs8_b64 && existing.public_key_pem) return existing;
+  const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const spki = await crypto.subtle.exportKey("spki", kp.publicKey);
+  const pkcs8 = await crypto.subtle.exportKey("pkcs8", kp.privateKey);
+  const public_key_pem = spkiToPem(spki);
+  const private_key_pkcs8_b64 = sigBytesToBase64(new Uint8Array(pkcs8));
+  const key_id = "hub_" + (await sha256(public_key_pem)).slice(0, 12);
+  const created_at = nowIso();
+  await env.DB.prepare(
+    "INSERT OR REPLACE INTO signing_keys (role, key_id, public_key_pem, private_key_pkcs8_b64, created_at) VALUES ('hub_delegation', ?, ?, ?, ?)"
+  ).bind(key_id, public_key_pem, private_key_pkcs8_b64, created_at).run();
+  return { role: "hub_delegation", key_id, public_key_pem, private_key_pkcs8_b64, created_at };
+}
+
+async function getPublicSigningKeys(env) {
+  const hub = await getOrCreateHubSigningKey(env);
+  const owner = await env.DB.prepare("SELECT role, key_id, public_key_pem, created_at FROM signing_keys WHERE role = 'owner_device'").first().catch(() => null);
+  return {
+    algorithm: "Ed25519",
+    version: TASK_SIG_VERSION,
+    canonical_format: TASK_CANONICAL_FORMAT,
+    owner_device: owner ? { key_id: owner.key_id, public_key_pem: owner.public_key_pem, created_at: owner.created_at } : null,
+    hub_delegation: { key_id: hub.key_id, public_key_pem: hub.public_key_pem, created_at: hub.created_at }
+  };
+}
+
+async function signTaskWithHub(env, { task_id, account_id, created_at, expires_at, text }) {
+  const hub = await getOrCreateHubSigningKey(env);
+  const created = created_at || nowIso();
+  const expires = expires_at || new Date(Date.parse(created) + TASK_SIG_TTL_MS).toISOString();
+  const canonical = buildCanonicalTaskPayload({
+    task_id, account_id, created_at: created, expires_at: expires, signer: "hub_delegation", text
+  });
+  const privKey = await crypto.subtle.importKey(
+    "pkcs8",
+    sigBase64ToBytes(hub.private_key_pkcs8_b64),
+    { name: "Ed25519" },
+    false,
+    ["sign"]
+  );
+  const sigBuf = await crypto.subtle.sign("Ed25519", privKey, new TextEncoder().encode(canonical));
+  return {
+    sig_version: TASK_SIG_VERSION,
+    sig_signer: "hub_delegation",
+    sig_key_id: hub.key_id,
+    sig_created_at: created,
+    sig_expires_at: expires,
+    sig_b64: sigBytesToBase64(new Uint8Array(sigBuf))
+  };
+}
+
+async function saveTaskSignature(env, taskId, sig) {
+  await ensureSigningSchema(env);
+  await env.DB.prepare(
+    "UPDATE tasks SET sig_version = ?, sig_signer = ?, sig_key_id = ?, sig_created_at = ?, sig_expires_at = ?, sig_b64 = ? WHERE id = ?"
+  ).bind(sig.sig_version, sig.sig_signer, sig.sig_key_id, sig.sig_created_at, sig.sig_expires_at, sig.sig_b64, taskId).run().catch(() => {});
+}
+
 async function sha256(str) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -1732,6 +1850,7 @@ export default {
 
     // Public non-secret hub manifest (describes scoped connector paths & text_only_reply lane)
     if (method === "GET" && path === "/.well-known/muse-hub.json") {
+      const signing = await getPublicSigningKeys(env).catch(() => null);
       return json({
         app: env.APP_NAME || "Muse Squad Hub",
         type: "personal_agent_hub",
@@ -1744,7 +1863,8 @@ export default {
         ping_endpoint: "GET /ping/{account_id}",
         default_execution_class: "text_only_reply",
         side_effects_allowed: false,
-        ownership_verification: "dynamic_challenges_supported"
+        ownership_verification: "dynamic_challenges_supported",
+        signing
       }, 200, { "Cache-Control": "no-store" });
     }
 
@@ -1862,12 +1982,41 @@ export default {
         const sample = accountScope(acc).scope_samples.find(item => item.id === task.idempotency_key);
         if (sample) groupRole = sample.role_scope;
       }
+      await ensureSigningSchema(env);
+      let sigObj = null;
+      if (task.sig_b64 && task.sig_created_at && task.sig_expires_at) {
+        sigObj = {
+          sig_version: task.sig_version || TASK_SIG_VERSION,
+          sig_signer: task.sig_signer || "hub_delegation",
+          sig_key_id: task.sig_key_id || "",
+          sig_created_at: task.sig_created_at,
+          sig_expires_at: task.sig_expires_at,
+          sig_b64: task.sig_b64
+        };
+      } else {
+        sigObj = await signTaskWithHub(env, {
+          task_id: task.id,
+          account_id: accountId,
+          created_at: task.created_at || now,
+          text: task.input_text || ""
+        });
+        await saveTaskSignature(env, task.id, sigObj);
+      }
+      let parentSigB64 = "";
+      if (task.parent_task_id) {
+        const pRow = await env.DB.prepare("SELECT sig_b64 FROM tasks WHERE id = ?").bind(task.parent_task_id).first().catch(() => null);
+        if (pRow && pRow.sig_b64) parentSigB64 = pRow.sig_b64;
+      }
       return json({
         task: {
           task_id: task.id,
+          account_id: accountId,
           group_id: task.group_id,
+          parent_task_id: task.parent_task_id || "",
           title: task.title,
           instructions: memPrefix + task.input_text,
+          signed_text: task.input_text || "",
+          group_memory: memPrefix || "",
           media_urls: JSON.parse(task.media_urls_json || "[]"),
           priority: task.priority ?? 2,
           is_connection_test: isConnectionTestTask(task),
@@ -1875,10 +2024,22 @@ export default {
           is_role_ack: isRoleAckTask(task),
           sample_id: isScopeSampleTask(task) ? String(task.idempotency_key || "") : "",
           scope: taskScopeMetadata(acc, groupRole, task),
+          signature: {
+            version: sigObj.sig_version,
+            algorithm: "Ed25519",
+            signer: sigObj.sig_signer,
+            key_id: sigObj.sig_key_id,
+            created_at: sigObj.sig_created_at,
+            expires_at: sigObj.sig_expires_at,
+            signed_field: "signed_text",
+            parent_task_id: task.parent_task_id || "",
+            parent_sig_b64: parentSigB64,
+            sig_b64: sigObj.sig_b64
+          },
           retry_count: task.retry_count ?? 0,
           lease_until: leaseUntil
         }
-      });
+      }, 200, { "Cache-Control": "no-store" });
     }
 
     // 3. AGENT API: LEADER DELEGATE SUB-TASKS
@@ -1903,7 +2064,7 @@ export default {
         const now = nowIso();
         await env.DB.prepare(
           "INSERT INTO tasks (id, group_id, parent_task_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, priority, max_retries, idempotency_key, thread_id, compare_batch_id, pipeline_stage, pipeline_round, result_md, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-        ).bind(tid, "", parentId, acc.id, acc.provider, "🧪 مهمة توزيع اختبار سماح", "رد بتم — دي مهمة فرعية أثر اختبار ربط بس ومش شغل حقيقي.", "[]",
+        ).bind(tid, "", parentId, acc.id, acc.provider, "🧪 مهمة توزيع اختبار سماح", "مهمة فرعية تجريبية للتحقق من التوزيع داخل الهب — رد بكلمة: تم.", "[]",
           "done", 1, 0, "leader:manage_and_distribute:delegated_test", "", parent.compare_batch_id || "", "permission_test_delegate", 0,
           "اتعملت فعليًا عبر delegate كعينة سماح واتقفلت كأثر اختبار قابل للتراجع.", now, now).run();
         await env.DB.prepare(`UPDATE tasks SET ${CLEAR_STALL_SQL}, updated_at = ? WHERE id = ?`).bind(now, parentId).run().catch(() => {});
@@ -1928,6 +2089,13 @@ export default {
         ).bind(tid, parent.group_id, parentId, st.assigned_to, st.assigned_type || "muse", st.title || "Sub-task", redactSecrets(st.instructions || ""), JSON.stringify(st.media_urls || []), "pending", normPriority(st.priority), now, now).run();
         await dispatchTask(env, ctx, parent.group_id, tid, st.instructions || "", "advisor",
           st.assigned_type || "muse", st.assigned_to, st.title || "Sub-task");
+        const delSig = await signTaskWithHub(env, {
+          task_id: tid,
+          account_id: st.assigned_to,
+          created_at: now,
+          text: st.instructions || st.title || ""
+        });
+        await saveTaskSignature(env, tid, delSig);
         created.push(tid);
       }
       return json({ delegated: created });
@@ -2829,6 +2997,27 @@ export default {
     // member's role/job re-sends the new prompt; removing a member sends
     // the "back to no job in this group" prompt. Unchanged members are
     // never re-sent.
+        // Ed25519 Signing Keys Management (Owner Device Public Key + Hub Delegation Public Key)
+    if (method === "GET" && path === "/api/signing/keys") {
+      const keys = await getPublicSigningKeys(env);
+      return json(keys, 200, { "Cache-Control": "no-store" });
+    }
+    if (method === "POST" && path === "/api/signing/owner-key") {
+      await ensureSigningSchema(env);
+      const b = await req.json().catch(() => ({}));
+      const pem = String(b.public_key_pem || "").trim();
+      if (!pem.includes("BEGIN PUBLIC KEY") || !pem.includes("END PUBLIC KEY")) {
+        return json({ error: "صيغة المفتاح العام غير صالحة (مطلوب SPKI PEM)" }, 400);
+      }
+      const key_id = String(b.key_id || ("owner_" + (await sha256(pem)).slice(0, 12)));
+      const created_at = nowIso();
+      await env.DB.prepare(
+        "INSERT OR REPLACE INTO signing_keys (role, key_id, public_key_pem, private_key_pkcs8_b64, created_at) VALUES ('owner_device', ?, ?, '', ?)"
+      ).bind(key_id, pem, created_at).run();
+      const keys = await getPublicSigningKeys(env);
+      return json({ ok: true, ...keys });
+    }
+
     if (method === "GET" && path === "/api/groups") {
       await ensureGroupRoleSchema(env);
       const { results: groups } = await env.DB.prepare("SELECT * FROM groups ORDER BY created_at DESC").all();
@@ -2886,7 +3075,7 @@ export default {
     if (method === "DELETE" && deleteGroupMatch) {
       const gid = deleteGroupMatch[1];
       const group = await env.DB.prepare("SELECT id, name FROM groups WHERE id = ?").bind(gid).first();
-      if (!group) return err("الجروب غير موجود", 404);
+      if (!group) return json({ error: "الجروب غير موجود" }, 404);
       const cleanupTables = [
         "DELETE FROM messages WHERE group_id = ?",
         "DELETE FROM tasks WHERE group_id = ?",
@@ -3114,10 +3303,34 @@ export default {
             return json({ error: `الحساب المكلّف (${targetId}) مش موجود في جدول الحسابات — عدّل تشكيلة الجروب واختار الحساب المتصل` }, 400);
           }
         }
-        const tid = uid("task");
+        const clientSigs = Array.isArray(b.client_signatures) ? b.client_signatures : [];
+        const matchedClientSig = clientSigs.find(s =>
+          s && s.sig_b64 && s.task_id && s.created_at && s.expires_at &&
+          String(s.account_id || "") === targetId &&
+          taskText === String(b.text || "")
+        );
+        const tid = matchedClientSig ? String(matchedClientSig.task_id) : uid("task");
         await env.DB.prepare("INSERT INTO tasks (id, group_id, assigned_to, assigned_type, title, input_text, media_urls_json, status, priority, compare_batch_id, thread_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
           .bind(tid, gid, targetId, targetType, (taskText || "مهمة جديدة").slice(0, 60), taskText, JSON.stringify(b.media_urls || []), "pending", normPriority(b.priority), compareBatchId, threadId, now, now).run();
         createdTasks.push(tid);
+        if (matchedClientSig) {
+          await saveTaskSignature(env, tid, {
+            sig_version: TASK_SIG_VERSION,
+            sig_signer: "owner_device",
+            sig_key_id: String(matchedClientSig.key_id || "owner_device"),
+            sig_created_at: String(matchedClientSig.created_at),
+            sig_expires_at: String(matchedClientSig.expires_at),
+            sig_b64: String(matchedClientSig.sig_b64)
+          });
+        } else {
+          const hubSig = await signTaskWithHub(env, {
+            task_id: tid,
+            account_id: targetId,
+            created_at: now,
+            text: taskText
+          });
+          await saveTaskSignature(env, tid, hubSig);
+        }
         await dispatchTask(env, ctx, gid, tid, b.text || "", r.capability, targetType, targetId, taskText || "New Task", redact);
       }
       return json({

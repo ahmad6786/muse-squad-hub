@@ -228,3 +228,11 @@ CREATE TABLE IF NOT EXISTS ownership_challenges (
   note TEXT DEFAULT '',
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS signing_keys (
+  role TEXT PRIMARY KEY,
+  key_id TEXT NOT NULL,
+  public_key_pem TEXT NOT NULL,
+  private_key_pkcs8_b64 TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
