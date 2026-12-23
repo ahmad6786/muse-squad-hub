@@ -35,7 +35,7 @@
   .btn-sec { background: #22222a; color: var(--text); border: 1px solid var(--border); }
   .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 9px; }
   .fab { position: fixed; bottom: 84px; left: 18px; z-index: 25; background: var(--accent); color: #fff; border: none; border-radius: 999px; padding: 13px 18px; font-weight: 800; font-size: 14px; box-shadow: 0 6px 24px var(--accent-glow); cursor: pointer; }
-  .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; height: 68px; background: #121216; border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(4, 1fr); z-index: 30; }
+  .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; height: 68px; background: #121216; border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(5, 1fr); z-index: 30; }
   .nav-btn { background: none; border: none; color: var(--muted); font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; cursor: pointer; }
   .nav-btn.active { color: var(--accent); }
   input, select, textarea { width: 100%; background: #0e0e11; color: var(--text); border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px; font-size: 14px; margin-top: 6px; font-family: inherit; }
@@ -256,7 +256,7 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
   border-radius: 999px;
 }
 .subtab { min-height: 44px; }
-.fab { min-height: 48px; }
+.fab { min-height: 48px; position: fixed !important; bottom: 84px; left: 18px; right: auto; top: auto; z-index: 25; }
 .btn > *, .icon-btn > *, .chip > *, .tab > *, .subtab > *, .fab > * {
   pointer-events: none;
 }
@@ -605,6 +605,15 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
   </div>
 </div>
 
+<!-- VIEW 3B: LOGIN (MUSE ACCOUNTS SIGN-IN + LINK TO HUB) -->
+<div id="view-login" class="view container">
+  <div class="card">
+    <div class="title">🔐 تسجيل دخول الحسابات</div>
+    <div class="sub" style="margin-top:6px;line-height:1.8;">كل حساب Muse سجلت دخوله هنا له جلسة معزولة لوحده 🔒. دوس «🔗 ربط بالهب» جنب الحساب: هيتفتح قدامك جوه البرنامج، برومبت الربط هيتلزق أو يتنسخ في الحافظة، وبعده بثواني التوكن هيتنسخ في الحافظة عشان تلصقه في الخزنة الآمنة بس — التوكن ما بيتلصقش في الشات أبدًا.</div>
+  </div>
+  <div id="login-list"></div>
+</div>
+
 <!-- VIEW 4: SETTINGS (4 SUB-TABS) -->
 <div id="view-settings" class="view container">
   <div class="subtabs" id="settings-subtabs">
@@ -791,6 +800,7 @@ button, .btn, .icon-btn, .chip, .tab, .subtab, .fab, .acc-sec-head, .card-clicka
   <button class="nav-btn active" data-tab="groups" onclick="switchTab('groups')"><span>🧩</span>الجروبات</button>
   <button class="nav-btn" data-tab="tasks" onclick="switchTab('tasks')"><span>✅</span>المهام</button>
   <button class="nav-btn" data-tab="accounts" onclick="switchTab('accounts')"><span>🤖</span>الحسابات</button>
+  <button class="nav-btn" data-tab="login" onclick="switchTab('login')"><span>🔐</span>تسجيل الدخول</button>
   <button class="nav-btn" data-tab="settings" onclick="switchTab('settings')"><span>⚙️</span>الإعدادات</button>
 </div>
 
@@ -1288,6 +1298,7 @@ function switchTab(tab) {
   if (tab === 'groups') loadAll();
   if (tab === 'tasks') loadTasks();
   if (tab === 'accounts') loadAll();
+  if (tab === 'login') { renderLoginTab(); loadAll(); }
   if (tab === 'settings') { renderPrompts(); loadSettingsStatus(); loadVerifyChallenges(); }
 }
 function savePin() {
@@ -1330,7 +1341,7 @@ async function loadAll() {
   if (cached) {
     state.groups = cached.groups || []; state.agents = cached.agents || []; state.gemini = cached.gemini || []; state.providers = cached.providers || [];
     state.prompts = cached.prompts || []; state.library = cached.library || []; state.appUrl = cached.appUrl || location.origin;
-    renderGroups(); renderAccounts(); renderProviders(); renderPrompts();
+    renderGroups(); renderAccounts(); renderLoginTab(); renderProviders(); renderPrompts();
   }
   try {
     const [g, a, gm, pr, st, pv, ss] = await Promise.all([
@@ -1343,7 +1354,7 @@ async function loadAll() {
     state.providers = pv ? (pv.providers || pv.accounts || pv.items || []) : state.providers;
     if (ss) { state.settingsStatus = ss; renderSettingsStatus(); }
     cacheSet('all', { groups: state.groups, agents: state.agents, gemini: state.gemini, providers: state.providers, prompts: state.prompts, library: state.library, appUrl: state.appUrl });
-    renderGroups(); renderAccounts(); renderProviders(); renderPrompts();
+    renderGroups(); renderAccounts(); renderLoginTab(); renderProviders(); renderPrompts();
     loadApprovalsBadge(); loadStalledBadge(); loadAgentStats();
     if (state.activeGroup) { renderChatMembers(); renderPipelineChip(); }
     renderPushStatus();
@@ -4169,6 +4180,76 @@ startAutoRefresh();
 renderPushStatus();
 loadAll();
 
+
+// ===== LOGIN TAB: signed-in Muse accounts + one-tap link to hub =====
+function loginStatusPill(a) {
+  const t = (a.connection_test || {}).status || 'waiting';
+  if (t === 'ok' || freshContact(a)) return '<span class="pill pill-green">✅ متصل بالهب</span>';
+  if (t === 'testing') return '<span class="pill pill-purple">🧪 بيختبر الاتصال...</span>';
+  if (t === 'no_reply' || t === 'failed') return '<span class="pill pill-amber">⚠️ الربط مش بيرد</span>';
+  return '<span class="pill pill-amber">⏳ مستني الربط</span>';
+}
+function renderLoginTab() {
+  const el = document.getElementById('login-list');
+  if (!el) return;
+  const museAgents = (state.agents || []).filter(a => a.provider === 'muse' || !a.provider);
+  if (!museAgents.length) {
+    el.innerHTML = '<div class="card" style="text-align:center;padding:28px;"><div class="title">مفيش حسابات Muse لسه</div><div class="sub">ضيف حساب من تبويب الحسابات الأول، وبعدين ارجع هنا سجل دخوله واربطه بالهب.</div><button class="btn btn-primary" style="margin-top:12px;" onclick="switchTab(\'accounts\')">روح للحسابات</button></div>';
+    return;
+  }
+  const native = isNativeHub();
+  el.innerHTML = museAgents.map(a => {
+    const hasProfile = native && nativeHasProfile(a.id);
+    return `
+    <div class="card">
+      <div class="card-row">
+        <div class="title">${escapeHtml(a.label || a.id)} ${hasProfile ? '🔒' : ''}</div>
+        ${loginStatusPill(a)}
+      </div>
+      <div class="sub" style="margin-top:6px;line-height:1.7;">${hasProfile ? 'مسجل دخوله جوه البرنامج في جلسة معزولة 🔒 — افتحه أو اربطه بالهب على طول.' : (native ? 'لسه ما سجلش دخوله جوه البرنامج — دوس ربط بالهب وسجل دخول في الصفحة اللي هتتفتح.' : 'افتح البرنامج المدمج على الأندرويد عشان تسجل دخول الحساب جوه البرنامج.')}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+        <button type="button" class="btn btn-primary" style="width:auto;flex:1;min-width:150px;" onclick="linkAccountToHub('${a.id}')">🔗 ربط بالهب</button>
+        ${native ? `<button type="button" class="btn btn-sec" onclick="nativeOpenMuseFor('${a.id}')">${hasProfile ? '🌐 فتح الحساب' : '📱 تسجيل دخول'}</button>` : ''}
+        ${(native && hasProfile) ? `<button type="button" class="btn btn-sec" onclick="nativeWakeOne('${a.id}')">⚡ إيقاظ</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+async function linkAccountToHub(accountId) {
+  const a = state.agents.find(x => x.id === accountId);
+  if (!a) return;
+  if (!confirm(`ربط «${a.label || accountId}» بالهب: هيتولد توكن جديد والتوكن القديم هيبطل يشتغل فورًا، وصفحة الحساب هتتفتح قدامك جوه البرنامج، برومبت الربط هيتلزق أو يتنسخ في الحافظة، وبعده بثواني التوكن هيتنسخ في الحافظة عشان تلصقه في الخزنة الآمنة بس. متأكد؟`)) return;
+  let data;
+  try {
+    data = await api('/api/accounts/agents/' + accountId + '/regenerate-token', { method: 'POST', body: '{}' });
+  } catch (e) { return toast('ما قدرتش أولّد توكن جديد — جرّب تاني'); }
+  const token = data.api_key || '';
+  const prompt = buildMuseV1PromptForAccount(a);
+  if (isNativeHub()) {
+    if (typeof window.MuseHubNative.openMuseLoginAuto === 'function') {
+      window.MuseHubNative.openMuseLoginAuto(a.id, a.label || a.id, prompt, token);
+    } else {
+      // Older app build: copy prompt first, open the account page,
+      // then copy the token a few seconds later.
+      try { await navigator.clipboard.writeText(prompt); } catch (e) {}
+      toast('اتنسخ برومبت الربط ✓ الصقه في شات الحساب، والتوكن هيتنسخ بعده بثواني');
+      window.MuseHubNative.openMuseLogin(a.id, a.label || a.id, prompt, token);
+      setTimeout(async () => {
+        try { await navigator.clipboard.writeText(token); toast('اتنسخ التوكن ✓ الصقه في الخزنة الآمنة بس، مش في الشات'); }
+        catch (e) { toast('دوس زر «📋 التوكن» فوق عشان تنسخه للخزنة'); }
+      }, 10000);
+    }
+  } else {
+    try { await navigator.clipboard.writeText(prompt); } catch (e) {}
+    toast('اتنسخ برومبت الربط ✓ الصقه في شات الحساب، والتوكن هيتنسخ بعده بثواني');
+    setTimeout(async () => {
+      try { await navigator.clipboard.writeText(token); toast('اتنسخ التوكن ✓ الصقه في الخزنة الآمنة بس، مش في الشات'); }
+      catch (e) { toast('ما قدرتش أنسخ التوكن تلقائيًا — ولّده من كارت الحساب وحطه في الخزنة'); }
+    }, 10000);
+  }
+  loadAll();
+}
+
 // ===== NATIVE ANDROID BRIDGE (MuseHubNative) =====
 function isNativeHub() {
   return typeof window.MuseHubNative !== 'undefined' && window.MuseHubNative !== null;
@@ -4244,7 +4325,7 @@ function autoWakeSleepingMuseTargets(selectedTargets) {
   return woke;
 }
 window.addEventListener('muse-native-resume', () => {
-  try { renderAccounts(); } catch (e) {}
+  try { renderAccounts(); renderLoginTab(); } catch (e) {}
 });
 document.addEventListener('DOMContentLoaded', () => {
   if (isNativeHub()) {
